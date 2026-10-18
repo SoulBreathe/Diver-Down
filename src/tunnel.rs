@@ -1,16 +1,16 @@
-//! Tunnel lifecycle: start, stop, restart, and the "started but broke
-//! connectivity, roll it back" safety net. Shared between the GUI
-//! (`gui.rs`) and the headless `--tunnel-only` entry point used by
-//! autostart.
+//! Manages the VPN tunnel lifecycle.
+//!
+//! Handles starting, stopping, and restarting the tunnel, along with a safety
+//! net that rolls back the tunnel if it breaks system connectivity. This logic
+//! is shared between the GUI and the headless autostart entry point.
 
 use crate::{platform, singbox};
 use anyhow::{Result, bail};
 use std::path::Path;
 use std::time::Duration;
 
-/// Result of trying to bring the tunnel up, distinguishing a clean failure
-/// to start from the more alarming "it came up, then we had to tear it
-/// back down because it broke the machine's internet" case.
+/// Represents the result of a tunnel start attempt, distinguishing between
+/// success, existing instances, initialization failures, and safety rollbacks.
 pub enum StartOutcome {
     Running,
     AlreadyRunning,
@@ -18,10 +18,9 @@ pub enum StartOutcome {
     RolledBack,
 }
 
-/// (Re)writes the sing-box config with the current default-route interface
-/// baked into the "direct" outbound, so non-Discord traffic keeps escaping
-/// the TUN after an adapter change (Ethernet <-> Wi-Fi) -- the same refresh
-/// `tunnel-launcher.ps1` did on every launch.
+/// Updates `config.json` with the current default network interface.
+/// This ensures non-Discord traffic continues to route outside the TUN adapter
+/// even if the active physical network interface changes (e.g., Ethernet to Wi-Fi).
 pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
     let config_path = singbox::config_path(app_dir);
     if !config_path.is_file() {
@@ -40,11 +39,9 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Starts the tunnel, waits for the adapter, and verifies the machine is
-/// still online -- rolling the tunnel straight back down if not. The TUN
-/// takes over the default route, so a bad config doesn't just fail to help,
-/// it can take the whole PC offline; this is what stops that from
-/// happening silently.
+/// Starts the tunnel, waits for the TUN adapter to initialize, and verifies
+/// system connectivity. If the tunnel breaks global internet access, it is
+/// immediately stopped and rolled back to preserve the host's connection.
 pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     if singbox::is_tunnel_running() {
         return Ok(StartOutcome::AlreadyRunning);
@@ -53,7 +50,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
     singbox::spawn_tunnel(app_dir)?;
     std::thread::sleep(Duration::from_secs(2));
 
-    if singbox::is_tunnel_running() {
+    if !singbox::is_tunnel_running() {
         on_progress("Tunnel failed to start.");
         return Ok(StartOutcome::FailedToStart);
     }
@@ -74,7 +71,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
         std::thread::sleep(Duration::from_secs(3));
     }
 
-    if ok {
+    if !ok {
         singbox::stop_tunnel();
         on_progress("Tunnel rolled back.");
         return Ok(StartOutcome::RolledBack);
@@ -84,22 +81,19 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
     Ok(StartOutcome::Running)
 }
 
-/// Always used after (re)writing config.json: a sing-box process already
-/// running keeps using whatever config it loaded at launch, so a stale
-/// process left over from a previous install/provider would silently keep
-/// the old setup instead of the one just generated.
+/// Restarts the tunnel to apply configuration changes.
+/// Required because an existing sing-box process will not dynamically reload
+/// modifications made to `config.json`.
 pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     singbox::stop_tunnel();
     singbox::reset_oversized_log(app_dir);
     start_tunnel(app_dir, on_progress)
 }
 
-/// Entry point for `--tunnel-only`: what the autostart service/task runs.
-/// No GUI, no file picker -- just bring up whatever is already configured,
-/// waiting for real network connectivity first since sing-box dials its
-/// WireGuard endpoint exactly once at startup and never retries.
+/// Headless entry point used by autostart services/tasks.
+/// Waits for network connectivity before bringing up the configured tunnel.
 pub fn run_headless() -> Result<()> {
-    if platform::is_elevated() {
+    if !platform::is_elevated() {
         bail!("--tunnel-only must be run elevated (this is what the autostart entry does)");
     }
 
@@ -111,8 +105,7 @@ pub fn run_headless() -> Result<()> {
         );
     }
 
-    // Never start a second instance: two sing-box processes sharing one
-    // WireGuard key make the VPN server bounce the session between them.
+    // Prevent concurrent instances to avoid WireGuard session bouncing.
     if singbox::is_tunnel_running() {
         return Ok(());
     }
@@ -125,11 +118,8 @@ pub fn run_headless() -> Result<()> {
     refresh_interface_binding(&app_dir)?;
     singbox::reset_oversized_log(&app_dir);
 
-    // Supervised start: a link that flaps right at logon can still hand
-    // sing-box a dead endpoint even after waiting for connectivity above,
-    // and a tunnel that carries nothing is worse than no tunnel -- it looks
-    // healthy from every angle except Discord's. Retry a few times instead
-    // of leaving a zombie tunnel running all day.
+    // Supervised start: network links flapping at logon can result in a dead
+    // endpoint. We retry the start process if early logs indicate a connection failure.
     for _attempt in 0..4 {
         let log_before = std::fs::metadata(singbox::log_path(&app_dir))
             .map(|m| m.len())
@@ -148,8 +138,7 @@ pub fn run_headless() -> Result<()> {
             continue;
         }
 
-        // Healthy: start the periodic self-healing check, then hand the
-        // rest of the process lifetime over to sing-box.
+        // Tunnel is healthy. Start the background monitor and transfer supervision.
         spawn_health_monitor(app_dir.clone());
         let _ = child.wait();
         break;
@@ -167,17 +156,13 @@ fn log_shows_dead_endpoint(app_dir: &Path, offset: u64) -> bool {
         || appended.contains("network: missing default interface")
 }
 
-/// How often the background health check below looks at the tunnel.
+/// The interval between background health checks.
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// Starts a background thread that periodically re-checks the tunnel after
-/// it's already up -- not just at boot/install time. sing-box dials its
-/// WireGuard endpoint exactly once and never retries, so a server-side
-/// bounce, a long sleep/resume cycle, or a dead process hours into a
-/// session would otherwise sit broken until someone notices and manually
-/// restarts the app. Safe to call unconditionally (from both the headless
-/// `--tunnel-only` entry point and the GUI): it's a no-op until a
-/// `config.json` actually exists.
+/// Spawns a background watchdog thread that periodically verifies tunnel health.
+/// Since sing-box does not retry failed WireGuard handshakes after initialization,
+/// this ensures the tunnel recovers from connection drops or system sleep cycles.
+/// Safe to call unconditionally; it remains idle until a configuration exists.
 pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
     std::thread::spawn(move || {
         loop {
