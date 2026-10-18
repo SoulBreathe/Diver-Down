@@ -16,7 +16,7 @@ pub fn is_elevated() -> bool {
     unsafe { libc_geteuid() == 0 }
 }
 
-extern "C" {
+unsafe extern "C" {
     #[link_name = "geteuid"]
     fn libc_geteuid() -> u32;
 }

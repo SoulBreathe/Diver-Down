@@ -83,7 +83,7 @@ pub fn default_interface() -> Option<String> {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() == 5 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" {
             let metric = cols[4].parse::<u32>().unwrap_or(u32::MAX);
-            if metric != u32::MAX && best.as_ref().map_or(true, |(m, _)| metric < *m) {
+            if metric != u32::MAX && best.as_ref().is_none_or(|(m, _)| metric < *m) {
                 best = Some((metric, cols[3].to_string()));
             }
         }
@@ -110,7 +110,7 @@ pub fn default_interface() -> Option<String> {
         if let Some(name) = trimmed.strip_prefix("Configuration for interface \"") {
             current_name = name.strip_suffix('"').map(|s| s.to_string());
         } else if trimmed.starts_with("IP Address:") && trimmed.contains(&local_ip) {
-            let is_valid_vpn = current_name.as_ref().map_or(false, |name| {
+            let is_valid_vpn = current_name.as_ref().is_some_and(|name| {
                 let lower = name.to_lowercase();
                 !lower.starts_with("tun") && !lower.contains("wintun")
             });
