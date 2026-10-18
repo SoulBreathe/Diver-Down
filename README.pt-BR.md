@@ -1,6 +1,11 @@
-# Diver Down
+<div align="center">
+  <img src="assets/Banner.jpg" alt="Banner do Diver Down" />
+  <br />
+  <br />
+  <p><b>Idiomas:</b> <a href="README.md">English</a> | Português (Brasil) (este arquivo)</p>
+</div>
 
-**Idiomas:** [English](README.md) | Português (Brasil) (este arquivo)
+---
 
 O Diver Down é um aplicativo leve e multiplataforma que roteia **apenas o tráfego do Discord** (chat, login, voz, vídeo e compartilhamento de tela) através de uma VPN WireGuard, mantendo o restante do seu sistema na conexão normal. Desenvolvido nativamente em Rust para Windows e Linux, possui uma interface gráfica unificada utilizando [egui](https://github.com/emilk/egui).
 

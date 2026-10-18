@@ -1,6 +1,11 @@
-# Diver Down
+<div align="center">
+  <img src="assets/Banner.jpg" alt="Diver Down Banner" />
+  <br />
+  <br />
+  <p><b>Languages:</b> English (this file) | <a href="README.pt-BR.md">Português (Brasil)</a></p>
+</div>
 
-**Languages:** English (this file) | [Português (Brasil)](README.pt-BR.md)
+---
 
 Diver Down is a lightweight, cross-platform application that routes **only Discord traffic** (chat, login, voice, video, and screen share) through a WireGuard VPN, leaving the rest of your system's connection untouched. Built natively in Rust for Windows and Linux, it features a unified GUI powered by [egui](https://github.com/emilk/egui).
 
