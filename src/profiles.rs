@@ -1,9 +1,8 @@
-//! Saved VPN profiles: lets a user keep several providers/servers imported
-//! at once and switch between them without re-picking a `.conf` file every
-//! time. Each profile is just the original `.conf` text, kept verbatim
-//! under `<app_dir>/profiles/<name>.conf`; switching profiles rebuilds
-//! `config.json` from the stored `.conf` and restarts the tunnel, exactly
-//! like a fresh import would.
+//! Manages saved WireGuard VPN profiles.
+//!
+//! Allows users to store multiple configurations simultaneously and switch
+//! between them. Profiles are stored as verbatim `.conf` files in
+//! `<app_dir>/profiles/`, alongside a JSON index tracking the active selection.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -19,7 +18,7 @@ fn index_path(app_dir: &Path) -> PathBuf {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
-    /// Order the profiles were added in, so the UI has a stable list order.
+    /// The list of profile names, ordered chronologically by addition.
     profiles: Vec<String>,
     active: Option<String>,
 }
@@ -37,9 +36,7 @@ fn save_index(app_dir: &Path, index: &Index) -> Result<()> {
         .context("writing profiles.json")
 }
 
-/// Turns a user-facing name (usually the `.conf` file's stem) into a safe
-/// file name, so provider-supplied names with spaces/punctuation don't
-/// break the on-disk layout.
+/// Converts a user-facing profile name into a safe, filesystem-friendly string.
 fn slugify(name: &str) -> String {
     let slug: String = name
         .chars()
@@ -62,19 +59,18 @@ fn conf_path(app_dir: &Path, slug: &str) -> PathBuf {
     profiles_dir(app_dir).join(format!("{slug}.conf"))
 }
 
-/// Names of every saved profile, in the order they were added.
+/// Returns the names of all saved profiles, in the order they were added.
 pub fn list(app_dir: &Path) -> Vec<String> {
     load_index(app_dir).profiles
 }
 
-/// The currently active profile's name, if any.
+/// Returns the name of the currently active profile, if any.
 pub fn active(app_dir: &Path) -> Option<String> {
     load_index(app_dir).active
 }
 
-/// Saves `conf_text` as a new profile (or overwrites an existing one with
-/// the same name) and marks it active. Returns the stored name, which may
-/// differ from `desired_name` if it needed to be slugified.
+/// Saves `conf_text` as a new profile, overwriting any existing profile with
+/// the same name, and marks it as active. Returns the slugified filesystem name.
 pub fn save(app_dir: &Path, desired_name: &str, conf_text: &str) -> Result<String> {
     let slug = slugify(desired_name);
     std::fs::create_dir_all(profiles_dir(app_dir))?;
@@ -90,14 +86,15 @@ pub fn save(app_dir: &Path, desired_name: &str, conf_text: &str) -> Result<Strin
     Ok(slug)
 }
 
-/// Reads back a saved profile's `.conf` contents.
+/// Reads the raw `.conf` contents of a saved profile.
 pub fn read(app_dir: &Path, name: &str) -> Result<String> {
     std::fs::read_to_string(conf_path(app_dir, name))
         .with_context(|| format!("reading saved profile '{name}'"))
 }
 
-/// Marks `name` as the active profile (does not rebuild config.json or
-/// restart the tunnel -- the caller does that, same as a fresh import).
+/// Marks the specified profile as active.
+/// Note: This only updates the state; the caller is responsible for rebuilding
+/// the tunnel configuration.
 pub fn set_active(app_dir: &Path, name: &str) -> Result<()> {
     let mut index = load_index(app_dir);
     if !index.profiles.iter().any(|p| p == name) {
@@ -107,9 +104,8 @@ pub fn set_active(app_dir: &Path, name: &str) -> Result<()> {
     save_index(app_dir, &index)
 }
 
-/// Removes a saved profile. If it was the active one, clears `active`
-/// without picking a new one -- the caller decides what (if anything) to
-/// fall back to.
+/// Deletes a saved profile. If the active profile is deleted, the active
+/// selection is cleared.
 pub fn delete(app_dir: &Path, name: &str) -> Result<()> {
     let _ = std::fs::remove_file(conf_path(app_dir, name));
     let mut index = load_index(app_dir);
@@ -120,9 +116,8 @@ pub fn delete(app_dir: &Path, name: &str) -> Result<()> {
     save_index(app_dir, &index)
 }
 
-/// Picks a unique display name for a freshly imported `.conf` file, reusing
-/// the file stem and disambiguating with a numeric suffix if a profile by
-/// that name already exists (e.g. re-importing the same provider's file).
+/// Generates a unique display name for a newly imported `.conf` file,
+/// appending a numeric suffix if a profile with the same name already exists.
 pub fn unique_name_for(app_dir: &Path, conf_path: &Path) -> String {
     let base = conf_path
         .file_stem()
