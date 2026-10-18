@@ -1,7 +1,8 @@
-//! Everything that differs between Windows and Linux: privilege elevation,
-//! autostart registration, default-route interface detection, and where the
-//! app stores its files. `app_dir()` below is shared; the rest is
-//! implemented once per OS in `windows.rs` / `linux.rs` behind `cfg`.
+//! Cross-platform abstraction layer.
+//!
+//! Handles OS-specific implementations for privilege elevation, autostart registration,
+//! default network interface detection, and application state storage. The shared
+//! logic resides here, while the implementations live in `windows.rs` and `linux.rs`.
 
 use std::path::PathBuf;
 
@@ -23,14 +24,11 @@ use linux::{
     set_autostart as imp_set_autostart,
 };
 
-/// Directory the app keeps all of its state in: sing-box binary, config.json,
-/// log, and (on Linux) the generated systemd unit / launcher script.
+/// Returns the directory where the app stores its state (binary, config, and logs).
 ///
-/// Windows keeps the original tool's behaviour of living next to wherever it
-/// was run from, since that's what its autostart task and shortcuts point
-/// at. Linux uses a proper XDG state directory instead, since a systemd
-/// service needs a stable path that doesn't depend on where the binary
-/// happened to be double-clicked from.
+/// - **Windows**: Stores files next to the executable (portable behavior).
+/// - **Linux**: Uses the standard XDG local data directory (`~/.local/share/diver-down`),
+///   as systemd services require a stable absolute path.
 pub fn app_dir() -> PathBuf {
     #[cfg(target_os = "windows")]
     {
@@ -47,43 +45,36 @@ pub fn app_dir() -> PathBuf {
     }
 }
 
-/// True once this process has the privileges it needs to create a TUN
-/// adapter and change routes (Administrator on Windows, root on Linux).
+/// Returns `true` if the process has the required privileges to create a TUN adapter
+/// and modify routing tables (Administrator on Windows, root on Linux).
 pub fn is_elevated() -> bool {
     imp_is_elevated()
 }
 
-/// Re-launches this same executable with elevated privileges and exits the
-/// current (unprivileged) process. On Windows this is a UAC prompt; on
-/// Linux, `pkexec` (falling back to `sudo` in a terminal if no polkit agent
-/// is available).
+/// Relaunches the application with elevated privileges and exits the current process.
+/// Triggers a UAC prompt on Windows, or uses `pkexec` (with a `sudo` fallback) on Linux.
 pub fn relaunch_elevated() -> anyhow::Result<()> {
     imp_relaunch_elevated()
 }
 
-/// Name of the network interface currently carrying the default route,
-/// skipping sing-box's own TUN adapter. This is what the sing-box "direct"
-/// outbound binds to, so non-Discord traffic actually escapes the tunnel
-/// instead of looping back into it.
+/// Returns the name of the network interface currently handling the default route.
+/// This is used to bind the "direct" outbound traffic, explicitly skipping the VPN's TUN adapter.
 pub fn default_interface() -> Option<String> {
     imp_default_interface()
 }
 
-/// Enables or disables launching the tunnel automatically at boot/logon.
+/// Enables or disables launching the VPN tunnel automatically at system boot or user logon.
 pub fn set_autostart(enable: bool, app_dir: &std::path::Path) -> anyhow::Result<()> {
     imp_set_autostart(enable, app_dir)
 }
 
-/// Best-effort attempt to find and launch the user's Discord install.
-/// Returns `true` if something was launched.
+/// Attempts to locate and launch the user's Discord installation.
+/// Returns `true` if a launch command was successfully executed.
 pub fn launch_discord() -> bool {
     imp_launch_discord()
 }
 
-/// True if a Discord process (any channel: stable/PTB/Canary/Development,
-/// matching `config::discord_process_names()`) is currently running.
-/// Shared across both OSes since `sysinfo` already abstracts the process
-/// listing -- only *launching* Discord needs OS-specific logic.
+/// Checks if any known Discord process (Stable, PTB, Canary, etc.) is currently running.
 pub fn discord_running() -> bool {
     let names = crate::config::discord_process_names();
     let mut sys = sysinfo::System::new();
@@ -94,7 +85,7 @@ pub fn discord_running() -> bool {
     })
 }
 
-/// Kills every running Discord process found by `discord_running()`.
+/// Terminates all running Discord processes.
 pub fn kill_discord() {
     let names = crate::config::discord_process_names();
     let mut sys = sysinfo::System::new();
@@ -108,23 +99,20 @@ pub fn kill_discord() {
     std::thread::sleep(std::time::Duration::from_millis(500));
 }
 
-/// Kills then relaunches Discord, so an already-running instance picks up
-/// the tunnel's routing instead of keeping its pre-tunnel connections.
-/// Mirrors the original Windows tool's "Open Discord" button, generalized
-/// to both OSes.
+/// Restarts Discord to ensure active connections are dropped and forced through
+/// the newly established VPN routes.
 pub fn restart_discord() -> bool {
     kill_discord();
     launch_discord()
 }
 
-/// Name of the polkit authentication agent currently running, if any.
+/// Returns the name of the currently running polkit authentication agent, if any.
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_agent() -> Option<String> {
     linux::detect_polkit_agent()
 }
 
-/// A distro-appropriate install command for a polkit agent, or `None` if no
-/// known package manager was found on `PATH`.
+/// Returns a distro-appropriate package manager command to install a polkit agent.
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_install_hint() -> Option<&'static str> {
     linux::polkit_install_hint()
