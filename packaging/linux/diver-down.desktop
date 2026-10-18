@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Diver Down
+Comment=Route only Discord's traffic through a WireGuard VPN
+Exec=diver-down
+Icon=diver-down
+Terminal=false
+Categories=Network;
+StartupWMClass=diver-down

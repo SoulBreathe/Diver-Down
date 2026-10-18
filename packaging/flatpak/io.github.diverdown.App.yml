@@ -1,0 +1,51 @@
+# Flatpak manifest skeleton. Rename the app-id to match your own repo
+# (reverse-DNS, e.g. io.github.<youruser>.DiverDown) before publishing.
+#
+# NOTE (read before relying on this): this app elevates itself to root and
+# creates a system-wide TUN adapter -- the opposite of what Flatpak's
+# sandbox is designed for. Packaging it as a Flatpak only really gets you
+# dependency bundling; the actual privilege escalation still has to escape
+# the sandbox (via `--talk-name=org.freedesktop.PolicyKit1` + a host
+# `pkexec` call through `flatpak-spawn --host`, which this codebase does
+# NOT currently do -- `src/platform/linux.rs` calls `pkexec` directly,
+# which does not exist inside the sandbox). Until that's wired up, prefer
+# distributing a plain binary, an AUR package, or an AppImage (see
+# `packaging/appimage/`) for this particular tool; this manifest is kept as
+# a starting point for whoever wants to finish that integration.
+#
+# Build/test locally with:
+#   flatpak-builder --user --install --force-clean build-dir \
+#     packaging/flatpak/io.github.diverdown.App.yml
+
+app-id: io.github.diverdown.App
+runtime: org.freedesktop.Platform
+runtime-version: "23.08"
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: diver-down
+
+finish-args:
+  - --share=network
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=all
+  # Needed to shell out to the *host's* pkexec instead of a sandboxed one;
+  # see the NOTE above -- the app's elevation code needs updating to use
+  # `flatpak-spawn --host pkexec ...` for this to actually work.
+  - --talk-name=org.freedesktop.Flatpak
+  - --talk-name=org.freedesktop.PolicyKit1
+
+modules:
+  - name: diver-down
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+    build-commands:
+      - cargo --offline build --release
+      - install -Dm755 target/release/diver-down /app/bin/diver-down
+      - install -Dm644 packaging/linux/diver-down.desktop
+        /app/share/applications/io.github.diverdown.App.desktop
+    sources:
+      - type: dir
+        path: ../../
