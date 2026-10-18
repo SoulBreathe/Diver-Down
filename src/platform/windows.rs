@@ -1,15 +1,7 @@
-//! Windows-specific half of the platform layer. Ports the elevation check,
-//! UAC relaunch, Scheduled Task autostart, and default-route detection that
-//! `installer.ps1` used to do through PowerShell cmdlets, onto the raw Win32
-//! APIs (via the `windows` crate) and a couple of built-in command-line
-//! tools (`schtasks`, `route`) so the app no longer depends on PowerShell
-//! being available at all.
-//!
-//! NOTE: this module could not be compiled in the sandbox this was written
-//! in (no Windows cross-target / linker available there -- see the PR
-//! description). It should be built and smoke-tested on real Windows before
-//! shipping; the logic mirrors the original PowerShell 1:1 so the main risk
-//! is Win32 API usage mistakes, not the tunneling logic itself.
+//! Windows-specific platform layer.
+//! Handles privilege elevation (UAC), Scheduled Task registration for autostart,
+//! and default-route network interface detection using Win32 APIs and CLI tools
+//! (`schtasks`, `route`, `netsh`).
 
 use anyhow::{Context, Result, bail};
 use std::path::Path;
@@ -26,6 +18,7 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Checks if the current process is running with Administrator privileges.
 pub fn is_elevated() -> bool {
     unsafe {
         let mut token = HANDLE::default();
@@ -47,6 +40,7 @@ pub fn is_elevated() -> bool {
     }
 }
 
+/// Relaunches the application with Administrator privileges.
 pub fn relaunch_elevated() -> Result<()> {
     let exe = std::env::current_exe().context("could not find my own executable path")?;
     let exe_wide = to_wide(&exe.to_string_lossy());
@@ -65,6 +59,7 @@ pub fn relaunch_elevated() -> Result<()> {
             SW_SHOWNORMAL,
         )
     };
+
     // ShellExecuteW returns a value > 32 on success, encoded as HINSTANCE.
     if (result.0 as isize) <= 32 {
         bail!(
@@ -75,11 +70,9 @@ pub fn relaunch_elevated() -> Result<()> {
     Ok(())
 }
 
-/// Equivalent of the original `Get-PhysicalInterfaceAlias`: the adapter
-/// carrying the default route, skipping sing-box's own TUN. `route print`
-/// is a built-in Windows tool (no PowerShell needed), and its IPv4 table
-/// lists routes with their metric and interface IP, which we cross-reference
-/// against `netsh interface ipv4 show interfaces` to get the adapter name.
+/// Detects the active network interface carrying the default route.
+/// It uses `route print` to find the default gateway and `netsh` to map the IP
+/// back to the interface name, explicitly ignoring virtual VPN interfaces.
 pub fn default_interface() -> Option<String> {
     let route_out = Command::new("route").arg("print").arg("-4").output().ok()?;
     let route_text = String::from_utf8_lossy(&route_out.stdout);
@@ -89,10 +82,9 @@ pub fn default_interface() -> Option<String> {
     for line in route_text.lines() {
         let cols: Vec<&str> = line.split_whitespace().collect();
         if cols.len() == 5 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" {
-            if let Ok(metric) = cols[4].parse::<u32>() {
-                if best.as_ref().map(|(m, _)| metric < *m).unwrap_or(true) {
-                    best = Some((metric, cols[3].to_string()));
-                }
+            let metric = cols[4].parse::<u32>().unwrap_or(u32::MAX);
+            if metric != u32::MAX && best.as_ref().map_or(true, |(m, _)| metric < *m) {
+                best = Some((metric, cols[3].to_string()));
             }
         }
     }
@@ -104,10 +96,8 @@ pub fn default_interface() -> Option<String> {
         .ok()?;
     let if_text = String::from_utf8_lossy(&if_out.stdout);
 
-    // `show interfaces` doesn't print IPs, so instead match by excluding the
-    // sing-box TUN adapter, same safeguard the PowerShell version used, and
-    // pick the interface whose config address matches `local_ip` via
-    // `netsh interface ipv4 show addresses`.
+    // `show interfaces` doesn't print IPs. Instead, we use `show addresses` to match
+    // the `local_ip` found above, making sure we ignore virtual VPN interfaces.
     let addr_out = Command::new("netsh")
         .args(["interface", "ipv4", "show", "addresses"])
         .output()
@@ -120,12 +110,13 @@ pub fn default_interface() -> Option<String> {
         if let Some(name) = trimmed.strip_prefix("Configuration for interface \"") {
             current_name = name.strip_suffix('"').map(|s| s.to_string());
         } else if trimmed.starts_with("IP Address:") && trimmed.contains(&local_ip) {
-            if let Some(name) = &current_name {
-                if !name.to_lowercase().starts_with("tun")
-                    && !name.to_lowercase().contains("wintun")
-                {
-                    return Some(name.clone());
-                }
+            let is_valid_vpn = current_name.as_ref().map_or(false, |name| {
+                let lower = name.to_lowercase();
+                !lower.starts_with("tun") && !lower.contains("wintun")
+            });
+
+            if is_valid_vpn {
+                return current_name;
             }
         }
     }
@@ -134,12 +125,12 @@ pub fn default_interface() -> Option<String> {
     // if the address cross-reference above didn't line up.
     for line in if_text.lines().skip(1) {
         let cols: Vec<&str> = line.splitn(5, char::is_whitespace).collect();
-        if line.to_lowercase().contains("connected") && !line.to_lowercase().contains("tun") {
-            if let Some(name) = cols.last() {
-                let name = name.trim();
-                if !name.is_empty() {
-                    return Some(name.to_string());
-                }
+        let lower_line = line.to_lowercase();
+
+        if lower_line.contains("connected") && !lower_line.contains("tun") {
+            let name = cols.last().map(|s| s.trim()).unwrap_or("");
+            if !name.is_empty() {
+                return Some(name.to_string());
             }
         }
     }
@@ -148,10 +139,9 @@ pub fn default_interface() -> Option<String> {
 
 const TASK_NAME: &str = "DiverDown";
 
-/// Registers (or removes) a Scheduled Task that runs elevated at logon,
-/// same approach and same reasoning as the original tool: a plain Startup
-/// shortcut can't be silently elevated, and TUN adapter creation needs
-/// Administrator rights.
+/// Registers or removes a Windows Scheduled Task to run the app silently at logon.
+/// A Scheduled Task is used because standard startup shortcuts cannot be silently
+/// elevated, and TUN adapter creation requires Administrator rights.
 pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
     // Always clear any previous registration first so toggling the
     // checkbox off and back on doesn't leave a stale /ru or /tr behind.
@@ -176,9 +166,8 @@ pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
             "/rl",
             "highest",
             "/delay",
-            "0000:20", // 20s delay, same as the original: interface
-            // detection and the WireGuard handshake both need a network
-            // that's actually up, which it often isn't right at logon.
+            "0000:20", // 20s delay: interface detection and the WireGuard handshake
+            // both need a network that's actually up.
             "/f",
         ])
         .status()
@@ -190,9 +179,8 @@ pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Launches Discord the same way the original tool's shortcut did:
-/// `Update.exe --processStart Discord.exe`, which is how the official
-/// Windows installer's own Start Menu shortcut starts it.
+/// Attempts to launch Discord using its official updater executable.
+/// This matches how the official Windows Start Menu shortcut launches Discord.
 pub fn launch_discord() -> bool {
     let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
         return false;
@@ -200,9 +188,11 @@ pub fn launch_discord() -> bool {
     let update_exe = Path::new(&local_app_data)
         .join("Discord")
         .join("Update.exe");
+
     if !update_exe.is_file() {
         return false;
     }
+
     Command::new(update_exe)
         .arg("--processStart")
         .arg("Discord.exe")
