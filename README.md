@@ -39,10 +39,12 @@ and would silently drop voice/video/screen share). Everything that process
 sends goes through the VPN; everything else keeps using the normal route.
 
 On Linux, Discord's process is looked for under the names `Discord`,
-`DiscordCanary`, `DiscordPTB` and `DiscordDevelopment` (covers the official
-`.deb`/`.tar.gz`, Flatpak and Snap builds). sing-box's `process_name` rule
-needs root to see other processes' sockets on Linux, which is why the app
-elevates itself there too, same as on Windows (via UAC).
+`DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop` and
+`vesktop` (covers the official `.deb`/`.tar.gz`, Flatpak and Snap builds,
+plus the popular Vencord/Equicord-bundled alternative clients). sing-box's
+`process_name` rule needs root to see other processes' sockets on Linux,
+which is why the app elevates itself there too, same as on Windows (via
+UAC).
 
 The generated sing-box `config.json` -- and the reasoning behind every
 field in it (why `strict_route` is off, why DNS has to be hijacked, why the

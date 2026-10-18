@@ -41,10 +41,12 @@ tela). Tudo que esse processo envia passa pela VPN; o resto continua
 usando a rota normal.
 
 No Linux, o processo do Discord é procurado sob os nomes `Discord`,
-`DiscordCanary`, `DiscordPTB` e `DiscordDevelopment` (cobre os builds
-oficiais `.deb`/`.tar.gz`, Flatpak e Snap). A regra `process_name` do
-sing-box precisa de root para enxergar os sockets de outros processos no
-Linux, por isso o app também se eleva lá, assim como no Windows (via UAC).
+`DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop` e `vesktop`
+(cobre os builds oficiais `.deb`/`.tar.gz`, Flatpak e Snap, além dos
+clientes alternativos populares com Vencord/Equicord embutido). A regra
+`process_name` do sing-box precisa de root para enxergar os sockets de
+outros processos no Linux, por isso o app também se eleva lá, assim como
+no Windows (via UAC).
 
 O `config.json` do sing-box gerado -- e o raciocínio por trás de cada campo
 dele (por que `strict_route` fica desligado, por que o DNS precisa ser

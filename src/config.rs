@@ -6,8 +6,8 @@
 //! comments below) -- only the Discord process names and a couple of
 //! platform-specific knobs change between Windows and Linux.
 
-use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
 
 /// The fields we need out of a WireGuard `.conf` file. Everything else in
 /// the file (other peers, PresharedKey, etc.) is intentionally ignored, same
@@ -46,9 +46,19 @@ impl WireGuardConf {
             .to_string();
         let endpoint = field(content, "Endpoint").context("missing Endpoint in .conf")?;
 
-        let parts: Vec<&str> = address_raw.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-        let address_v4 = parts.iter().find(|p| !p.contains(':')).map(|s| s.to_string());
-        let address_v6 = parts.iter().find(|p| p.contains(':')).map(|s| s.to_string());
+        let parts: Vec<&str> = address_raw
+            .split(',')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let address_v4 = parts
+            .iter()
+            .find(|p| !p.contains(':'))
+            .map(|s| s.to_string());
+        let address_v6 = parts
+            .iter()
+            .find(|p| p.contains(':'))
+            .map(|s| s.to_string());
 
         if address_v4.is_none() && address_v6.is_none() {
             bail!("Address field in .conf had no usable IPv4 or IPv6 entry");
@@ -74,12 +84,27 @@ impl WireGuardConf {
 /// see them on each platform. Windows keeps the launcher binary alongside
 /// the main one, same as the original tool; Linux ships Discord under a
 /// handful of names depending on the channel/packaging (stable/ptb/canary,
-/// Flatpak, Snap).
+/// Flatpak, Snap). Also covers Equibop and Vesktop, the popular
+/// Vencord/Equicord-bundled alternative Electron clients (same underlying
+/// Discord protocol/traffic, just a different binary name) -- `equibop`/
+/// `vesktop` on Linux (confirmed against their official packaging docs),
+/// `Equibop.exe`/`Vesktop.exe` on Windows (electron-builder's default of
+/// naming the installed executable after `productName`, same convention
+/// `Discord.exe` itself follows). If a client shows up under a different
+/// name on your system, check with `ps aux | grep -i <name>` on Linux or
+/// Task Manager's "Details" tab on Windows and add it here.
 pub fn discord_process_names() -> Vec<&'static str> {
     if cfg!(target_os = "windows") {
-        vec!["Discord.exe", "Update.exe"]
+        vec!["Discord.exe", "Update.exe", "Equibop.exe", "Vesktop.exe"]
     } else {
-        vec!["Discord", "DiscordCanary", "DiscordPTB", "DiscordDevelopment"]
+        vec![
+            "Discord",
+            "DiscordCanary",
+            "DiscordPTB",
+            "DiscordDevelopment",
+            "equibop",
+            "vesktop",
+        ]
     }
 }
 
@@ -88,7 +113,10 @@ pub fn discord_process_names() -> Vec<&'static str> {
 /// `platform::default_interface`); it may be `None` if it couldn't be
 /// determined yet, in which case the direct outbound dials without an
 /// explicit bind and relies on the OS's own routing instead.
-pub fn build_singbox_config(conf: &WireGuardConf, physical_interface: Option<&str>) -> Result<Value> {
+pub fn build_singbox_config(
+    conf: &WireGuardConf,
+    physical_interface: Option<&str>,
+) -> Result<Value> {
     let mut endpoint_addresses = Vec::new();
     let mut allowed_ips = Vec::new();
     let mut tun_addresses = vec!["172.19.0.1/30".to_string()];
@@ -107,7 +135,11 @@ pub fn build_singbox_config(conf: &WireGuardConf, physical_interface: Option<&st
 
     // Without a v6 address the TUN must not capture v6 at all -- traffic it
     // swallows but can't forward is worse than traffic it never touches.
-    let dns_strategy = if conf.address_v6.is_some() { "prefer_ipv4" } else { "ipv4_only" };
+    let dns_strategy = if conf.address_v6.is_some() {
+        "prefer_ipv4"
+    } else {
+        "ipv4_only"
+    };
 
     // If the VPN server is a literal IP, exclude it from the TUN's captured
     // routes too, as a second line of defense alongside interface binding.
