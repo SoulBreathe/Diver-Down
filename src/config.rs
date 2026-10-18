@@ -1,17 +1,11 @@
-//! Parses a WireGuard `.conf` export and turns it into the sing-box
-//! `config.json` that actually creates the split tunnel.
-//!
-//! This is a straight port of `Build-ConfigFromConf` from the original
-//! PowerShell tool, with the same reasoning behind each field (kept in the
-//! comments below) -- only the Discord process names and a couple of
-//! platform-specific knobs change between Windows and Linux.
+//! Parses a WireGuard `.conf` export and generates a sing-box `config.json`
+//! to create the Discord-only split tunnel.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-/// The fields we need out of a WireGuard `.conf` file. Everything else in
-/// the file (other peers, PresharedKey, etc.) is intentionally ignored, same
-/// as the original tool.
+/// Essential fields extracted from a WireGuard `.conf` file.
+/// Additional fields (e.g., other peers, PresharedKey) are intentionally ignored.
 #[derive(Debug, Clone)]
 pub struct WireGuardConf {
     pub private_key: String,
@@ -80,19 +74,9 @@ impl WireGuardConf {
     }
 }
 
-/// Discord's process names as sing-box's `process_name` route rule needs to
-/// see them on each platform. Windows keeps the launcher binary alongside
-/// the main one, same as the original tool; Linux ships Discord under a
-/// handful of names depending on the channel/packaging (stable/ptb/canary,
-/// Flatpak, Snap). Also covers Equibop and Vesktop, the popular
-/// Vencord/Equicord-bundled alternative Electron clients (same underlying
-/// Discord protocol/traffic, just a different binary name) -- `equibop`/
-/// `vesktop` on Linux (confirmed against their official packaging docs),
-/// `Equibop.exe`/`Vesktop.exe` on Windows (electron-builder's default of
-/// naming the installed executable after `productName`, same convention
-/// `Discord.exe` itself follows). If a client shows up under a different
-/// name on your system, check with `ps aux | grep -i <name>` on Linux or
-/// Task Manager's "Details" tab on Windows and add it here.
+/// Returns a list of known Discord process names for the current platform,
+/// including official clients (Stable, PTB, Canary) and popular alternatives
+/// (Vesktop, Equibop). These are used by sing-box to identify and route traffic.
 pub fn discord_process_names() -> Vec<&'static str> {
     if cfg!(target_os = "windows") {
         vec!["Discord.exe", "Update.exe", "Equibop.exe", "Vesktop.exe"]
@@ -108,11 +92,9 @@ pub fn discord_process_names() -> Vec<&'static str> {
     }
 }
 
-/// Builds the full sing-box `config.json` object. `physical_interface` is
-/// the name of the adapter currently carrying the default route (see
-/// `platform::default_interface`); it may be `None` if it couldn't be
-/// determined yet, in which case the direct outbound dials without an
-/// explicit bind and relies on the OS's own routing instead.
+/// Builds the sing-box `config.json` configuration.
+/// If provided, `physical_interface` forces the direct outbound traffic to use
+/// the specified network adapter. If `None`, it relies on the OS's default routing.
 pub fn build_singbox_config(
     conf: &WireGuardConf,
     physical_interface: Option<&str>,
@@ -133,16 +115,14 @@ pub fn build_singbox_config(
         tun_route_addresses.push("::/0".to_string());
     }
 
-    // Without a v6 address the TUN must not capture v6 at all -- traffic it
-    // swallows but can't forward is worse than traffic it never touches.
+    // Prevent the TUN interface from capturing IPv6 traffic if no IPv6 address is available.
     let dns_strategy = if conf.address_v6.is_some() {
         "prefer_ipv4"
     } else {
         "ipv4_only"
     };
 
-    // If the VPN server is a literal IP, exclude it from the TUN's captured
-    // routes too, as a second line of defense alongside interface binding.
+    // Exclude the VPN server's IP from the TUN routes to prevent routing loops.
     let mut route_exclude_address: Vec<String> = Vec::new();
     if conf.endpoint_host.parse::<std::net::Ipv4Addr>().is_ok() {
         route_exclude_address.push(format!("{}/32", conf.endpoint_host));
@@ -150,10 +130,7 @@ pub fn build_singbox_config(
 
     let discord_processes = discord_process_names();
 
-    // auto_route makes the TUN the OS's default route for everything, so the
-    // "direct" outbound (all non-Discord traffic) must explicitly escape
-    // back out through the real adapter, or every non-Discord connection on
-    // the whole machine loops into the TUN with nowhere to go.
+    // Route all non-Discord traffic directly to the physical interface, bypassing the TUN.
     let mut direct_outbound = json!({
         "type": "direct",
         "tag": "direct",
@@ -170,9 +147,8 @@ pub fn build_singbox_config(
         "address": endpoint_addresses,
         "private_key": conf.private_key,
         "mtu": 1408,
-        // Detours through "direct" instead of dialing for itself: a
-        // WireGuard endpoint bound to an interface fails on some setups
-        // when that adapter has IPv6 disabled (SagerNet/sing-box#2900).
+        // Route the WireGuard endpoint through the 'direct' outbound to avoid bind errors
+        // on networks without IPv6 support.
         "detour": "direct",
         "peers": [
             {
@@ -196,8 +172,7 @@ pub fn build_singbox_config(
     });
 
     let config = json!({
-        // "warn", never "info": at info level sing-box logs a line per
-        // connection, and the TUN sees every connection the machine makes.
+        // Restrict logging to warnings to avoid spamming the log with every system connection.
         "log": { "level": "warn", "output": "sing-box.log", "timestamp": true },
         "dns": {
             "servers": [
@@ -219,7 +194,7 @@ pub fn build_singbox_config(
                 "mtu": 1400,
                 "auto_route": true,
                 "route_address": tun_route_addresses,
-                // Deliberately false: this is a split tunnel on purpose.
+                // Disabled to maintain split-tunnel behavior.
                 "strict_route": false,
                 "stack": "system",
                 "route_exclude_address": route_exclude_address,
