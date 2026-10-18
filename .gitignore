@@ -1,1 +1,56 @@
-/target
+# ------------------------------------------------------------------------------
+# Rust / Cargo
+# ------------------------------------------------------------------------------
+/target/
+**/*.rs.bk
+
+# Nota: O Cargo.lock DEVE ir para o GitHub em projetos de executáveis (binaries)
+# como o seu "diver-down", para garantir builds reproduzíveis.
+# Só é ignorado em projetos de bibliotecas (libraries).
+
+# ------------------------------------------------------------------------------
+# Editores de Código / IDEs
+# ------------------------------------------------------------------------------
+# Zed
+.zed/
+
+# Code-OSS / VS Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Outros editores (Vim, Emacs, JetBrains)
+*.swp
+*.swo
+*~
+.idea/
+
+# ------------------------------------------------------------------------------
+# Ficheiros do Sistema Operacional
+# ------------------------------------------------------------------------------
+# Linux / macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+desktop.ini
+$RECYCLE.BIN/
+
+# ------------------------------------------------------------------------------
+# Ficheiros de Configuração e Logs Locais
+# ------------------------------------------------------------------------------
+*.log
+.env
+.env.local
+.env.*.local
