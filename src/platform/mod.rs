@@ -118,22 +118,13 @@ pub fn restart_discord() -> bool {
 }
 
 /// Name of the polkit authentication agent currently running, if any.
-/// Always `None` on Windows, which has no polkit concept.
-#[cfg(target_os = "windows")]
-pub fn polkit_agent() -> Option<String> {
-    None
-}
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_agent() -> Option<String> {
     linux::detect_polkit_agent()
 }
 
 /// A distro-appropriate install command for a polkit agent, or `None` if no
-/// known package manager was found on `PATH`. Always `None` on Windows.
-#[cfg(target_os = "windows")]
-pub fn polkit_install_hint() -> Option<&'static str> {
-    None
-}
+/// known package manager was found on `PATH`.
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_install_hint() -> Option<&'static str> {
     linux::polkit_install_hint()
