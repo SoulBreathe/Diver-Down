@@ -1,6 +1,7 @@
-//! Downloading, provisioning and supervising the sing-box process itself --
-//! the parts of `installer.ps1` named `Ensure-SingBox`, `Ensure-Wintun`,
-//! `Start-Tunnel`, `Stop-Tunnel` and `Test-ConnectivityOk`.
+//! Manages the lifecycle and provisioning of the sing-box process.
+//!
+//! Handles downloading dependencies (sing-box, wintun), starting and stopping
+//! the background tunnel process, and verifying system internet connectivity.
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
@@ -10,9 +11,8 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 use sysinfo::System;
 
-/// Config schema sing-box landed in 1.12 (rule actions, endpoints,
-/// default_domain_resolver). A binary older than this left over from a
-/// previous install loads our config wrong or not at all.
+/// Minimum required sing-box version (1.12 introduced rule actions and endpoints).
+/// Older binaries will fail to load the generated config properly.
 const MIN_VERSION: (u32, u32, u32) = (1, 12, 0);
 
 fn singbox_bin_name() -> &'static str {
@@ -79,8 +79,7 @@ fn github_asset_suffix() -> &'static str {
     }
 }
 
-/// Downloads the latest sing-box release if missing or older than
-/// `MIN_VERSION`, same replace-if-stale logic as `Ensure-SingBox`.
+/// Downloads the latest sing-box release if it is missing or outdated.
 pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
     std::fs::create_dir_all(app_dir)?;
     let exe = singbox_path(app_dir);
@@ -133,6 +132,7 @@ pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> 
     let found = find_file(&extract_dir, singbox_bin_name())
         .context("downloaded archive didn't contain the sing-box binary")?;
     std::fs::copy(&found, &exe)?;
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -145,9 +145,8 @@ pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> 
     Ok(())
 }
 
-/// Windows-only: sing-box's TUN inbound on Windows needs the wintun.dll
-/// driver sitting next to it. Linux uses the kernel's own TUN driver, so
-/// there's nothing to download there.
+/// Windows-only: Downloads the `wintun.dll` driver required for TUN support.
+/// (Linux uses the kernel's native TUN driver, so this is a no-op).
 #[cfg(target_os = "windows")]
 pub fn ensure_wintun(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
     let dll = app_dir.join("wintun.dll");
@@ -203,8 +202,7 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-// Small local wrappers so callers above don't need to know which crates
-// back gzip/tar decoding.
+// Local wrappers to abstract the underlying compression crates.
 fn flate2_decoder(file: std::fs::File) -> Result<flate2::read::GzDecoder<std::fs::File>> {
     Ok(flate2::read::GzDecoder::new(file))
 }
@@ -240,7 +238,7 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Is a sing-box process currently running at all (ours or anyone else's)?
+/// Checks if any sing-box process is currently running on the system.
 pub fn is_tunnel_running() -> bool {
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
@@ -265,9 +263,8 @@ pub fn stop_tunnel() {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-/// Drops `sing-box.log` if it's grown past 20MB. sing-box has no log
-/// rotation of its own; at `warn` level it normally stays tiny, but a
-/// misconfigured run can otherwise grow unbounded.
+/// Deletes `sing-box.log` if it exceeds 20MB to prevent unbounded growth,
+/// as sing-box lacks native log rotation.
 pub fn reset_oversized_log(app_dir: &Path) {
     let log = log_path(app_dir);
     if let Ok(meta) = std::fs::metadata(&log)
@@ -277,9 +274,8 @@ pub fn reset_oversized_log(app_dir: &Path) {
     }
 }
 
-/// Starts `sing-box run -c config.json` detached, with no console window on
-/// Windows (the original's one hard requirement: "no console window,
-/// ever").
+/// Spawns the sing-box process detached. On Windows, ensures no console
+/// window is created during execution.
 pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
     let exe = singbox_path(app_dir);
     let mut cmd = std::process::Command::new(&exe);
@@ -300,10 +296,10 @@ pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
         .with_context(|| format!("failed to start {}", exe.display()))
 }
 
-/// Verifies the machine can still reach the internet while the tunnel is
-/// up. Both checks matter and fail differently: the raw TCP connect proves
-/// non-Discord packets still escape the TUN and reach the physical adapter;
-/// the DNS lookup proves name resolution isn't looping back into the TUN.
+/// Verifies that the system can still reach the internet while the tunnel is active.
+/// Both checks are essential:
+/// - TCP connect ensures non-Discord packets bypass the TUN.
+/// - DNS lookup ensures name resolution isn't improperly routed into the TUN.
 pub fn connectivity_ok() -> bool {
     let tcp_ok =
         TcpStream::connect_timeout(&"1.1.1.1:443".parse().unwrap(), Duration::from_secs(4)).is_ok();
@@ -316,10 +312,9 @@ pub fn connectivity_ok() -> bool {
         .unwrap_or(false)
 }
 
-/// Waits (briefly) for a TUN-looking adapter to appear, same patience the
-/// original gave `Wait-ForTunAdapter`: opening it can take a while, and
-/// probing connectivity too early reads as a dead tunnel and rolls back one
-/// that was merely starting slowly.
+/// Waits briefly for the TUN adapter to initialize.
+/// Prevents premature connectivity checks that would falsely read as a dead
+/// tunnel and trigger an unnecessary rollback.
 pub fn wait_for_tun_adapter(timeout: Duration) {
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {
