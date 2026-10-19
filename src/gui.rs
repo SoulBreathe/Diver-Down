@@ -49,12 +49,12 @@ impl App {
 
         let (status_text, status_color) = if installed {
             if running {
-                ("Tunnel running".to_string(), LOG_GREEN)
+                ("Túnel a correr".to_string(), LOG_GREEN)
             } else {
-                ("Tunnel installed, not running".to_string(), LOG_YELLOW)
+                ("Túnel instalado, parado".to_string(), LOG_YELLOW)
             }
         } else {
-            ("Tunnel not installed yet".to_string(), LOG_GRAY)
+            ("Túnel ainda não instalado".to_string(), LOG_GRAY)
         };
 
         let mut app = Self {
@@ -65,9 +65,9 @@ impl App {
             installing: false,
             open_enabled: installed,
             install_label: if installed {
-                "Reconfigure (select a different .conf)".to_string()
+                "Reconfigurar (selecionar outro .conf)".to_string()
             } else {
-                "Select VPN config file & Install".to_string()
+                "Selecionar ficheiro de config. da VPN e Instalar".to_string()
             },
             rx: None,
             profiles: profiles::list(&app_dir),
@@ -78,11 +78,8 @@ impl App {
             last_diag_refresh: Instant::now(),
         };
 
-        // Mirrors the original's `$form.Add_Shown`: if a config was already
-        // imported but the tunnel isn't running, starting it is all that's
-        // left -- no need to make the person re-pick the same .conf.
         if installed && !running {
-            app.status_text = "Starting tunnel...".to_string();
+            app.status_text = "A iniciar o túnel...".to_string();
             app.status_color = LOG_YELLOW;
             app.spawn_start_only();
         }
@@ -96,14 +93,6 @@ impl App {
         self.rx = Some(rx);
         self.installing = true;
         std::thread::spawn(move || run_start_only(app_dir, tx));
-    }
-
-    fn spawn_install(&mut self, conf_path: PathBuf, autostart: bool) {
-        let app_dir = self.app_dir.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        self.rx = Some(rx);
-        self.installing = true;
-        std::thread::spawn(move || run_install(app_dir, conf_path, autostart, tx));
     }
 
     fn spawn_switch_profile(&mut self, name: String) {
@@ -133,12 +122,9 @@ impl App {
                         self.status_color = if color_is_green { LOG_GREEN } else { LOG_RED };
                         self.open_enabled = ok;
                         self.installing = false;
-                        self.install_label = "Reconfigure (select a different .conf)".to_string();
+                        self.install_label = "Reconfigurar (selecionar outro .conf)".to_string();
                         self.profiles = profiles::list(&self.app_dir);
                         self.active_profile = profiles::active(&self.app_dir);
-                        // Discord's already-open connections were dialed
-                        // before the tunnel existed, so they won't move
-                        // onto it on their own -- offer to bounce it.
                         self.offer_discord_restart = ok && platform::discord_running();
                         finished = Some(());
                     }
@@ -164,21 +150,21 @@ fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
         Ok(tunnel::StartOutcome::Running) | Ok(tunnel::StartOutcome::AlreadyRunning) => {
             let _ = tx.send(Msg::Done {
                 ok: true,
-                status: "Tunnel running".into(),
+                status: "Túnel a correr".into(),
                 color_is_green: true,
             });
         }
         Ok(tunnel::StartOutcome::RolledBack) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel broke connectivity - rolled back".into(),
+                status: "O túnel quebrou a conectividade - revertido".into(),
                 color_is_green: false,
             });
         }
         _ => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel failed to start".into(),
+                status: "O túnel falhou ao iniciar".into(),
                 color_is_green: false,
             });
         }
@@ -193,7 +179,7 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     if let Err(e) = singbox::ensure_singbox(&app_dir, send_progress) {
         let _ = tx.send(Msg::Done {
             ok: false,
-            status: format!("sing-box setup failed: {e}"),
+            status: format!("Falha na configuração do sing-box: {e}"),
             color_is_green: false,
         });
         return;
@@ -201,19 +187,19 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     if let Err(e) = singbox::ensure_wintun(&app_dir, send_progress) {
         let _ = tx.send(Msg::Done {
             ok: false,
-            status: format!("wintun setup failed: {e}"),
+            status: format!("Falha na configuração do wintun: {e}"),
             color_is_green: false,
         });
         return;
     }
 
-    send_progress("Reading your VPN config...");
+    send_progress("A ler a configuração da VPN...");
     let content = match std::fs::read_to_string(&conf_path) {
         Ok(c) => c,
         Err(e) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: format!("Could not read .conf: {e}"),
+                status: format!("Não foi possível ler o .conf: {e}"),
                 color_is_green: false,
             });
             return;
@@ -224,15 +210,13 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         Err(e) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: format!("Could not parse .conf: {e}"),
+                status: format!("Não foi possível processar o .conf: {e}"),
                 color_is_green: false,
             });
             return;
         }
     };
 
-    // Save a copy under the saved-profiles dir so switching back to this
-    // provider/server later doesn't require re-picking the .conf file.
     let profile_name = profiles::unique_name_for(&app_dir, &conf_path);
     let _ = profiles::save(&app_dir, &profile_name, &content);
 
@@ -242,7 +226,7 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         Err(e) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: format!("Could not build config: {e}"),
+                status: format!("Não foi possível construir a configuração: {e}"),
                 color_is_green: false,
             });
             return;
@@ -254,12 +238,12 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     ) {
         let _ = tx.send(Msg::Done {
             ok: false,
-            status: format!("Could not write config.json: {e}"),
+            status: format!("Não foi possível escrever o config.json: {e}"),
             color_is_green: false,
         });
         return;
     }
-    send_progress("Config file created.");
+    send_progress("Ficheiro de configuração criado.");
 
     let outcome = tunnel::restart_tunnel(&app_dir, send_progress);
     let tunnel_ok = matches!(
@@ -267,9 +251,6 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         Ok(tunnel::StartOutcome::Running) | Ok(tunnel::StartOutcome::AlreadyRunning)
     );
 
-    // Autostart is only registered once the tunnel has proven it keeps the
-    // machine online -- otherwise a bad config would come back at every
-    // boot, with no working connection left to fix it from.
     if autostart && tunnel_ok {
         let _ = platform::set_autostart(true, &app_dir);
     } else {
@@ -280,31 +261,27 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         Ok(tunnel::StartOutcome::Running) | Ok(tunnel::StartOutcome::AlreadyRunning) => {
             let _ = tx.send(Msg::Done {
                 ok: true,
-                status: "Tunnel running".into(),
+                status: "Túnel a correr".into(),
                 color_is_green: true,
             });
         }
         Ok(tunnel::StartOutcome::RolledBack) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel broke connectivity - rolled back".into(),
+                status: "O túnel quebrou a conectividade - revertido".into(),
                 color_is_green: false,
             });
         }
         _ => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel failed to start".into(),
+                status: "O túnel falhou ao iniciar".into(),
                 color_is_green: false,
             });
         }
     }
 }
 
-/// Switches to a previously saved VPN profile without touching disk beyond
-/// rebuilding config.json -- the `.conf` is already on disk under
-/// `profiles/`, so this is the "trade servers" flow instead of the "import
-/// a new provider" one.
 fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sender<Msg>) {
     let send_progress = |s: &str| {
         let _ = tx.send(Msg::Progress(s.to_string()));
@@ -313,7 +290,7 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
     if let Err(e) = profiles::set_active(&app_dir, &name) {
         let _ = tx.send(Msg::Done {
             ok: false,
-            status: format!("Could not switch profile: {e}"),
+            status: format!("Não foi possível mudar de perfil: {e}"),
             color_is_green: false,
         });
         return;
@@ -335,7 +312,7 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
         Err(e) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: format!("Saved profile '{name}' no longer parses: {e}"),
+                status: format!("O perfil guardado '{name}' já não é válido: {e}"),
                 color_is_green: false,
             });
             return;
@@ -348,7 +325,7 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
         Err(e) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: format!("Could not build config: {e}"),
+                status: format!("Não foi possível construir a configuração: {e}"),
                 color_is_green: false,
             });
             return;
@@ -360,7 +337,7 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
     ) {
         let _ = tx.send(Msg::Done {
             ok: false,
-            status: format!("Could not write config.json: {e}"),
+            status: format!("Não foi possível escrever o config.json: {e}"),
             color_is_green: false,
         });
         return;
@@ -379,21 +356,21 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
         Ok(tunnel::StartOutcome::Running) | Ok(tunnel::StartOutcome::AlreadyRunning) => {
             let _ = tx.send(Msg::Done {
                 ok: true,
-                status: format!("Switched to '{name}' - tunnel running"),
+                status: format!("Mudou para '{name}' - túnel a correr"),
                 color_is_green: true,
             });
         }
         Ok(tunnel::StartOutcome::RolledBack) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel broke connectivity - rolled back".into(),
+                status: "O túnel quebrou a conectividade - revertido".into(),
                 color_is_green: false,
             });
         }
         _ => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "Tunnel failed to start".into(),
+                status: "O túnel falhou ao iniciar".into(),
                 color_is_green: false,
             });
         }
@@ -435,24 +412,23 @@ impl eframe::App for App {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    "You can close this window - the tunnel keeps running in the background.\n\n\
-                     Routes all of Discord's traffic (including voice/video/screen share) through \
-                     your VPN via a virtual adapter, while the rest of your PC keeps its normal \
-                     connection.",
+                    "Pode fechar esta janela - o túnel continuará a correr em segundo plano.\n\n\
+                     Encaminha todo o tráfego do Discord (incluindo voz/vídeo/partilha de ecrã) através \
+                     da sua VPN usando um adaptador virtual, enquanto o resto do PC mantém a ligação normal.",
                 );
             });
 
             ui.add_space(12.0);
-            ui.checkbox(&mut self.autostart, "Start automatically at boot/login");
+            ui.checkbox(&mut self.autostart, "Iniciar automaticamente no arranque/login");
 
             if !self.profiles.is_empty() {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ui.label("Saved VPN profile:");
+                    ui.label("Perfil de VPN guardado:");
                     let current = self
                         .active_profile
                         .clone()
-                        .unwrap_or_else(|| "(none)".to_string());
+                        .unwrap_or_else(|| "(nenhum)".to_string());
                     ui.add_enabled_ui(!self.installing, |ui| {
                         egui::ComboBox::from_id_salt("vpn_profile")
                             .selected_text(current)
@@ -462,14 +438,14 @@ impl eframe::App for App {
                                         self.active_profile.as_deref() == Some(name.as_str());
                                     if ui.selectable_label(is_active, &name).clicked() && !is_active
                                     {
-                                        self.status_text = format!("Switching to '{name}'...");
+                                        self.status_text = format!("A mudar para '{name}'...");
                                         self.status_color = LOG_GRAY;
                                         self.spawn_switch_profile(name);
                                     }
                                 }
                             });
                         if let Some(active) = self.active_profile.clone()
-                            && ui.button("Remove").on_hover_text(format!("Delete the saved '{active}' profile (the running tunnel keeps using it until you switch or reinstall)")).clicked()
+                            && ui.button("Remover").on_hover_text(format!("Apagar o perfil guardado '{active}' (o túnel atual continuará a usá-lo até mudar ou reinstalar)")).clicked()
                             && profiles::delete(&self.app_dir, &active).is_ok()
                         {
                             self.profiles = profiles::list(&self.app_dir);
@@ -480,34 +456,51 @@ impl eframe::App for App {
             }
 
             ui.add_space(10.0);
-            ui.add_enabled_ui(self.installing, |ui| {
+            ui.add_enabled_ui(!self.installing, |ui| {
                 let btn = egui::Button::new(egui::RichText::new(&self.install_label).strong())
                     .fill(BRAND_PINK)
                     .min_size(egui::vec2(ui.available_width(), 36.0));
-                if ui.add(btn).clicked()
-                    && let Some(path) = rfd::FileDialog::new()
-                        .add_filter("WireGuard config", &["conf"])
-                        .set_title("Select your VPN WireGuard .conf file")
-                        .pick_file()
-                {
-                    self.status_text = "Installing...".to_string();
+
+                if ui.add(btn).clicked() {
+                    self.status_text = "A aguardar seleção do ficheiro...".to_string();
                     self.status_color = LOG_GRAY;
-                    self.spawn_install(path, self.autostart);
+                    self.installing = true;
+
+                    let app_dir = self.app_dir.clone();
+                    let autostart = self.autostart;
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.rx = Some(rx);
+
+                    std::thread::spawn(move || {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Configuração WireGuard", &["conf"])
+                            .set_title("Selecione o seu ficheiro .conf da VPN")
+                            .pick_file()
+                        {
+                            run_install(app_dir, path, autostart, tx);
+                        } else {
+                            let _ = tx.send(Msg::Done {
+                                ok: false,
+                                status: "Seleção cancelada.".into(),
+                                color_is_green: false,
+                            });
+                        }
+                    });
                 }
             });
 
             ui.add_space(6.0);
             ui.hyperlink_to(
-                "Don't have a .conf file yet? Get one from Proton VPN",
+                "Ainda não tem um ficheiro .conf? Obtenha um no Proton VPN",
                 "https://account.protonvpn.com/downloads",
             );
 
             ui.add_space(10.0);
-            ui.add_enabled_ui(self.open_enabled && self.installing, |ui| {
+            ui.add_enabled_ui(self.open_enabled && !self.installing, |ui| {
                 if ui
                     .add_sized(
                         egui::vec2(ui.available_width(), 32.0),
-                        egui::Button::new("Open Discord"),
+                        egui::Button::new("Abrir Discord"),
                     )
                     .clicked()
                 {
@@ -521,15 +514,15 @@ impl eframe::App for App {
                     ui.set_width(ui.available_width());
                     ui.colored_label(
                         LOG_YELLOW,
-                        "Discord was already running before the tunnel started, so its current \
-                         connections aren't using it yet.",
+                        "O Discord já estava em execução antes do túnel iniciar, pelo que as \
+                         ligações atuais ainda não o estão a usar.",
                     );
                     ui.horizontal(|ui| {
-                        if ui.button("Restart Discord now").clicked() {
+                        if ui.button("Reiniciar Discord agora").clicked() {
                             platform::restart_discord();
                             self.offer_discord_restart = false;
                         }
-                        if ui.button("Dismiss").clicked() {
+                        if ui.button("Ignorar").clicked() {
                             self.offer_discord_restart = false;
                         }
                     });
@@ -537,12 +530,12 @@ impl eframe::App for App {
             }
 
             ui.add_space(12.0);
-            ui.collapsing("Diagnostics", |ui| {
+            ui.collapsing("Diagnósticos", |ui| {
                 ui.horizontal(|ui| {
-                    ui.label("Active network interface:");
+                    ui.label("Interface de rede ativa:");
                     ui.label(
                         egui::RichText::new(
-                            self.current_interface.as_deref().unwrap_or("(unknown)"),
+                            self.current_interface.as_deref().unwrap_or("(desconhecida)"),
                         )
                         .strong(),
                     );
@@ -554,17 +547,18 @@ impl eframe::App for App {
                     match platform::polkit_agent() {
                         Some(agent) => {
                             ui.horizontal(|ui| {
-                                ui.label("Polkit agent:");
+                                ui.label("Agente Polkit:");
                                 ui.colored_label(LOG_GREEN, agent);
                             });
                         }
                         None => {
-                            ui.colored_label(LOG_YELLOW, "No polkit agent detected.");
+                            ui.colored_label(LOG_YELLOW, "Nenhum agente de autenticação polkit em execução.");
                             if let Some(hint) = platform::polkit_install_hint() {
+                                ui.add_space(6.0);
                                 ui.horizontal(|ui| {
-                                    ui.label("Install one with:");
+                                    ui.label("Instale um com:");
                                     ui.code(hint);
-                                    if ui.small_button("Copy").clicked() {
+                                    if ui.small_button("Copiar").clicked() {
                                         ui.ctx().copy_text(hint.to_string());
                                     }
                                 });
@@ -574,7 +568,7 @@ impl eframe::App for App {
                 }
 
                 ui.add_space(8.0);
-                ui.checkbox(&mut self.show_diagnostics, "Show log");
+                ui.checkbox(&mut self.show_diagnostics, "Mostrar registo (log)");
                 if self.show_diagnostics {
                     let mut log_text = collect_diagnostic_text(&self.app_dir);
                     egui::ScrollArea::vertical()
@@ -587,13 +581,13 @@ impl eframe::App for App {
                             );
                         });
                     ui.horizontal(|ui| {
-                        if ui.button("Copy log").clicked() {
+                        if ui.button("Copiar registo").clicked() {
                             ui.ctx().copy_text(log_text.clone());
                         }
-                        if ui.button("Export diagnostic file").clicked()
+                        if ui.button("Exportar ficheiro de diagnóstico").clicked()
                             && let Ok(path) = export_diagnostic_file(&self.app_dir, &log_text)
                         {
-                            self.status_text = format!("Diagnostic saved to {}", path.display());
+                            self.status_text = format!("Diagnóstico guardado em {}", path.display());
                             self.status_color = LOG_GRAY;
                         }
                     });
@@ -605,7 +599,7 @@ impl eframe::App for App {
             ui.vertical_centered(|ui| {
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new("Stand ability: hide things inside other things")
+                    egui::RichText::new("Habilidade do Stand: esconder coisas dentro de outras coisas")
                         .weak()
                         .small(),
                 );
@@ -620,10 +614,6 @@ fn read_tail(path: &Path, max_bytes: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&data[start..]).to_string())
 }
 
-/// Combines the tails of every log this app writes into one block of text,
-/// for the in-app log viewer and the "copy/export diagnostic" buttons --
-/// much faster to get a useful bug report out of than "go find
-/// sing-box.log next to the binary".
 fn collect_diagnostic_text(app_dir: &Path) -> String {
     let mut out = String::new();
     for (label, path) in [
@@ -634,7 +624,7 @@ fn collect_diagnostic_text(app_dir: &Path) -> String {
         out.push_str(&format!("=== {label} (last 4KB) ===\n"));
         match read_tail(&path, 4096) {
             Some(text) if !text.is_empty() => out.push_str(&text),
-            _ => out.push_str("(empty or not found)\n"),
+            _ => out.push_str("(vazio ou não encontrado)\n"),
         }
         out.push_str("\n\n");
     }
@@ -655,9 +645,6 @@ pub fn run() -> anyhow::Result<()> {
     let app_dir = platform::app_dir();
     std::fs::create_dir_all(&app_dir)?;
 
-    // Keeps healing the tunnel for the rest of this process's life, not
-    // just at startup -- covers a WireGuard server bounce, a sleep/resume
-    // cycle, or a sing-box crash hours into a session.
     tunnel::spawn_health_monitor(app_dir.clone());
 
     let options = eframe::NativeOptions {
@@ -672,16 +659,9 @@ pub fn run() -> anyhow::Result<()> {
         options,
         Box::new(move |_cc| Ok(Box::new(App::new(app_dir)))),
     )
-    .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
+    .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))
 }
 
-/// A minimal standalone window shown when `platform::relaunch_elevated()`
-/// itself failed (not just a declined prompt the next run can retry, but
-/// something it couldn't recover from, e.g. no polkit agent and no
-/// terminal emulator found). Elevation failures used to just exit the
-/// process silently from a desktop launcher's point of view; this makes
-/// sure the reason is always visible, with the platform's own suggested
-/// fix front and center.
 struct ElevationErrorApp {
     message: String,
     retrying: bool,
@@ -692,7 +672,7 @@ impl eframe::App for ElevationErrorApp {
         egui::CentralPanel::default().show(ui, |ui| {
             ui.add_space(8.0);
             ui.heading(
-                egui::RichText::new("Couldn't start Diver Down elevated")
+                egui::RichText::new("Não foi possível iniciar o Diver Down com elevação")
                     .color(LOG_RED)
                     .strong(),
             );
@@ -706,16 +686,16 @@ impl eframe::App for ElevationErrorApp {
                 ui.add_space(8.0);
                 match platform::polkit_agent() {
                     Some(agent) => {
-                        ui.label(format!("Detected polkit agent: {agent}"));
+                        ui.label(format!("Agente polkit detetado: {agent}"));
                     }
                     None => {
-                        ui.colored_label(LOG_YELLOW, "No polkit authentication agent is running.");
+                        ui.colored_label(LOG_YELLOW, "Nenhum agente de autenticação polkit em execução.");
                         if let Some(hint) = platform::polkit_install_hint() {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
-                                ui.label("Install one with:");
+                                ui.label("Instale um com:");
                                 ui.code(hint);
-                                if ui.small_button("Copy").clicked() {
+                                if ui.small_button("Copiar").clicked() {
                                     ui.ctx().copy_text(hint.to_string());
                                 }
                             });
@@ -726,10 +706,10 @@ impl eframe::App for ElevationErrorApp {
 
             ui.add_space(16.0);
             ui.horizontal(|ui| {
-                if ui.button("Copy error message").clicked() {
+                if ui.button("Copiar mensagem de erro").clicked() {
                     ui.ctx().copy_text(self.message.clone());
                 }
-                if !self.retrying && ui.button("Try again").clicked() {
+                if !self.retrying && ui.button("Tentar novamente").clicked() {
                     self.retrying = true;
                     match platform::relaunch_elevated() {
                         Ok(()) => std::process::exit(0),
@@ -742,14 +722,13 @@ impl eframe::App for ElevationErrorApp {
     }
 }
 
-/// Entry point used by `main` when the initial elevation attempt fails.
 pub fn run_elevation_error(message: String) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([460.0, 320.0]),
         ..Default::default()
     };
     eframe::run_native(
-        "Diver Down - Elevation failed",
+        "Diver Down - Falha na elevação",
         options,
         Box::new(move |_cc| {
             Ok(Box::new(ElevationErrorApp {
@@ -758,5 +737,5 @@ pub fn run_elevation_error(message: String) -> anyhow::Result<()> {
             }))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
+    .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))
 }
