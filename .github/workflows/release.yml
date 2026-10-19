@@ -1,6 +1,5 @@
 name: Release
 
-# Só roda quando você cria uma tag que começa com "v" (ex: v1.0.0)
 on:
     push:
         tags:
@@ -48,15 +47,11 @@ jobs:
             - name: Package Linux (AppImage)
               if: runner.os == 'Linux'
               env:
-                  # Essencial no GitHub Actions: máquinas virtuais não têm o FUSE ativado por padrão
                   APPIMAGE_EXTRACT_AND_RUN: 1
               run: |
-                  # Baixa o linuxdeploy e coloca no PATH da máquina virtual
                   wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
                   chmod +x linuxdeploy-x86_64.AppImage
                   sudo mv linuxdeploy-x86_64.AppImage /usr/local/bin/linuxdeploy
-
-                  # Dá permissão e roda o seu script
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
 
