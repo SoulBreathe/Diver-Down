@@ -1,0 +1,71 @@
+name: Release
+
+# Só roda quando você cria uma tag que começa com "v" (ex: v1.0.0)
+on:
+    push:
+        tags:
+            - "v*"
+
+permissions:
+    contents: write
+
+jobs:
+    build-and-release:
+        name: Build & Release for ${{ matrix.os }}
+        runs-on: ${{ matrix.os }}
+        strategy:
+            matrix:
+                include:
+                    - os: ubuntu-latest
+                      target: x86_64-unknown-linux-gnu
+                    - os: windows-latest
+                      target: x86_64-pc-windows-msvc
+
+        steps:
+            - name: Checkout code
+              uses: actions/checkout@v4
+
+            - name: Install Rust
+              uses: dtolnay/rust-toolchain@stable
+              with:
+                  targets: ${{ matrix.target }}
+
+            - name: Install Linux dependencies
+              if: runner.os == 'Linux'
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y libgtk-3-dev libxcb1-dev libxkbcommon-dev file
+
+            - name: Build release binary
+              run: cargo build --release --target ${{ matrix.target }}
+
+            - name: Package Windows (.zip)
+              if: runner.os == 'Windows'
+              run: |
+                  cd target\${{ matrix.target }}\release
+                  Compress-Archive -Path diver-down.exe -DestinationPath ..\..\..\diver-down-windows-amd64.zip
+
+            - name: Package Linux (AppImage)
+              if: runner.os == 'Linux'
+              env:
+                  # Essencial no GitHub Actions: máquinas virtuais não têm o FUSE ativado por padrão
+                  APPIMAGE_EXTRACT_AND_RUN: 1
+              run: |
+                  # Baixa o linuxdeploy e coloca no PATH da máquina virtual
+                  wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+                  chmod +x linuxdeploy-x86_64.AppImage
+                  sudo mv linuxdeploy-x86_64.AppImage /usr/local/bin/linuxdeploy
+
+                  # Dá permissão e roda o seu script
+                  chmod +x packaging/appimage/build.sh
+                  ./packaging/appimage/build.sh
+
+            - name: Upload to GitHub Releases
+              uses: softprops/action-gh-release@v2
+              with:
+                  files: |
+                      diver-down-windows-amd64.zip
+                      *.AppImage
+                  draft: false
+                  prerelease: false
+                  generate_release_notes: true
