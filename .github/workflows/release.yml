@@ -52,6 +52,10 @@ jobs:
                   wget https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
                   chmod +x linuxdeploy-x86_64.AppImage
                   sudo mv linuxdeploy-x86_64.AppImage /usr/local/bin/linuxdeploy
+
+                  mkdir -p target/release
+                  cp target/${{ matrix.target }}/release/diver-down target/release/
+
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
 
