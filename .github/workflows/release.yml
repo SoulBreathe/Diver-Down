@@ -38,11 +38,11 @@ jobs:
             - name: Build release binary
               run: cargo build --release --target ${{ matrix.target }}
 
-            - name: Package Windows (.zip)
+            # Pega o .exe solto e apenas renomeia, sem zipar
+            - name: Prepare Windows EXE
               if: runner.os == 'Windows'
               run: |
-                  cd target\${{ matrix.target }}\release
-                  Compress-Archive -Path diver-down.exe -DestinationPath ..\..\..\diver-down-windows-amd64.zip
+                  mv target\${{ matrix.target }}\release\diver-down.exe diver-down-windows-amd64.exe
 
             - name: Package Linux (AppImage)
               if: runner.os == 'Linux'
@@ -55,11 +55,12 @@ jobs:
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
 
+            # Agora faz o upload do .exe direto
             - name: Upload to GitHub Releases
               uses: softprops/action-gh-release@v2
               with:
                   files: |
-                      diver-down-windows-amd64.zip
+                      diver-down-windows-amd64.exe
                       *.AppImage
                   draft: false
                   prerelease: false
