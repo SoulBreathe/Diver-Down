@@ -36,7 +36,7 @@ jobs:
               run: cargo test --locked --verbose
 
             - name: Clippy
-              run: cargo clippy --all-targets -- -D warnings
+              run: cargo clippy --all-targets --locked -- -D warnings
 
             - name: Upload binary artifact
               uses: actions/upload-artifact@v4

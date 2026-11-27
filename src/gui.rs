@@ -689,7 +689,10 @@ impl eframe::App for ElevationErrorApp {
                         ui.label(format!("Agente polkit detetado: {agent}"));
                     }
                     None => {
-                        ui.colored_label(LOG_YELLOW, "Nenhum agente de autenticação polkit em execução.");
+                        ui.colored_label(
+                            LOG_YELLOW,
+                            "Nenhum agente de autenticação polkit em execução.",
+                        );
                         if let Some(hint) = platform::polkit_install_hint() {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
