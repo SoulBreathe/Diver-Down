@@ -17,9 +17,8 @@ mkdir -p "$APPDIR/usr/bin" "$APPDIR/usr/share/applications" "$APPDIR/usr/share/i
 
 cp "$ROOT/target/release/diver-down" "$APPDIR/usr/bin/"
 cp "$ROOT/packaging/linux/diver-down.desktop" "$APPDIR/usr/share/applications/"
-# Supply your own icon here; linuxdeploy requires one to build successfully.
-# cp "$ROOT/packaging/linux/diver-down.png" \
-#    "$APPDIR/usr/share/icons/hicolor/256x256/apps/diver-down.png"
+cp "$ROOT/packaging/linux/diver-down.png" \
+   "$APPDIR/usr/share/icons/hicolor/256x256/apps/diver-down.png"
 
 cd "$ROOT/packaging/appimage"
 linuxdeploy --appdir AppDir --output appimage \

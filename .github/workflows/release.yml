@@ -13,6 +13,7 @@ jobs:
         name: Build & Release for ${{ matrix.os }}
         runs-on: ${{ matrix.os }}
         strategy:
+            fail-fast: false
             matrix:
                 include:
                     - os: ubuntu-latest
@@ -65,7 +66,7 @@ jobs:
               with:
                   files: |
                       diver-down-windows-amd64.exe
-                      *.AppImage
+                      packaging/appimage/*.AppImage
                   draft: false
                   prerelease: false
                   generate_release_notes: true
