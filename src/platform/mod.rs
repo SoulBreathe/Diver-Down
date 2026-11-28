@@ -75,6 +75,7 @@ pub fn discord_running() -> bool {
 }
 
 /// Encerra todos os processos do Discord em execução.
+#[allow(dead_code)]
 pub fn kill_discord() {
     let names = crate::config::discord_process_names();
     let mut sys = sysinfo::System::new();
@@ -89,6 +90,7 @@ pub fn kill_discord() {
 }
 
 /// Reinicia o Discord para recriar as conexões pelo túnel.
+#[allow(dead_code)]
 pub fn restart_discord() -> bool {
     kill_discord();
     launch_discord()

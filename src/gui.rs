@@ -64,6 +64,10 @@ struct App {
     current_interface: Option<String>,
     last_diag_refresh: Instant,
     connected_since: Option<Instant>,
+    networks: sysinfo::Networks,
+    last_traffic: Option<(Instant, u64, u64)>,
+    download_rate: f64,
+    upload_rate: f64,
 }
 
 impl App {
@@ -102,6 +106,10 @@ impl App {
             current_interface: platform::default_interface(),
             last_diag_refresh: Instant::now(),
             connected_since: running.then(Instant::now),
+            networks: sysinfo::Networks::new_with_refreshed_list(),
+            last_traffic: None,
+            download_rate: 0.0,
+            upload_rate: 0.0,
         };
 
         if installed && !running {
@@ -131,6 +139,7 @@ impl App {
     }
 
     fn poll(&mut self) {
+        self.update_traffic();
         if singbox::is_tunnel_running() {
             if self.connected_since.is_none() {
                 self.connected_since = Some(Instant::now());
@@ -172,6 +181,44 @@ impl App {
         if self.last_diag_refresh.elapsed() > std::time::Duration::from_secs(5) {
             self.current_interface = platform::default_interface();
             self.last_diag_refresh = Instant::now();
+        }
+    }
+
+    fn update_traffic(&mut self) {
+        if !singbox::is_tunnel_running() {
+            self.last_traffic = None;
+            self.download_rate = 0.0;
+            self.upload_rate = 0.0;
+            return;
+        }
+
+        self.networks.refresh(true);
+        let received: u64 = self.networks.iter().map(|(_, data)| data.received()).sum();
+        let transmitted: u64 = self
+            .networks
+            .iter()
+            .map(|(_, data)| data.transmitted())
+            .sum();
+        let now = Instant::now();
+        if let Some((previous_time, previous_received, previous_transmitted)) = self.last_traffic {
+            let seconds = now.duration_since(previous_time).as_secs_f64();
+            if seconds > 0.0 {
+                let instant_download = received.saturating_sub(previous_received) as f64 / seconds;
+                let instant_upload =
+                    transmitted.saturating_sub(previous_transmitted) as f64 / seconds;
+                // Média móvel para evitar oscilações causadas pelo intervalo de refresh.
+                self.download_rate = self.download_rate * 0.7 + instant_download * 0.3;
+                self.upload_rate = self.upload_rate * 0.7 + instant_upload * 0.3;
+            }
+        }
+        self.last_traffic = Some((now, received, transmitted));
+    }
+
+    fn formatted_rate(rate: f64) -> String {
+        if rate >= 1024.0 * 1024.0 {
+            format!("{:.1} MB/s", rate / (1024.0 * 1024.0))
+        } else {
+            format!("{:.1} KB/s", rate / 1024.0)
         }
     }
 
@@ -449,8 +496,214 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
     }
 }
 
+impl App {
+    fn start_file_selection(&mut self) {
+        self.status_text = "Aguardando a seleção do arquivo...".to_string();
+        self.status_color = LOG_GRAY;
+        self.installing = true;
+        let app_dir = self.app_dir.clone();
+        let autostart = self.autostart;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("Configuração WireGuard", &["conf"])
+                .set_title("Selecione seu arquivo .conf da VPN")
+                .pick_file()
+            {
+                run_install(app_dir, path, autostart, tx);
+            } else {
+                let _ = tx.send(Msg::Done {
+                    ok: false,
+                    status: "Seleção cancelada.".into(),
+                    color_is_green: false,
+                });
+            }
+        });
+    }
+
+    fn render_new_interface(&mut self, ui: &mut egui::Ui) {
+        self.poll();
+        // Atualiza o status, o tracking e os arquivos de diagnóstico em tempo real.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+
+        egui::Panel::bottom("new_footer")
+            .frame(
+                egui::Frame::NONE
+                    .fill(BG_WINDOW)
+                    .inner_margin(egui::Margin::symmetric(24, 10)),
+            )
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.label(
+                        egui::RichText::new(
+                            "Habilidade do Stand: esconder coisas dentro de outras coisas",
+                        )
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(107, 114, 128)),
+                    );
+                });
+            });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(BG_WINDOW).inner_margin(egui::Margin::same(24)))
+            .show(ui, |ui| {
+                ui.scope(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("◆").size(24.0).color(BRAND_PINK));
+                        ui.add_space(8.0);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("Diver Down").size(20.0).strong().color(BRAND_PINK));
+                                ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).size(11.0).color(TEXT_MUTED));
+                            });
+                            ui.label(egui::RichText::new("Roteamento seguro somente para o Discord").size(12.5).color(TEXT_MUTED));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.add_enabled(self.open_enabled && !self.installing,
+                                egui::Button::new("◉  Abrir Discord").fill(DISCORD_BLURPLE)
+                                    .corner_radius(egui::CornerRadius::same(8))).clicked() {
+                                platform::launch_discord();
+                            }
+                        });
+                    });
+
+                    ui.add_space(20.0);
+                    let connected = singbox::is_tunnel_running();
+                    let status_color = if connected { LOG_GREEN } else { LOG_RED };
+                    egui::Frame::NONE.fill(BG_CARD)
+                        .stroke(egui::Stroke::new(1.0, status_color.linear_multiply(0.35)))
+                        .corner_radius(egui::CornerRadius::same(16))
+                        .inner_margin(egui::Margin::same(22))
+                        .show(ui, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.label(egui::RichText::new("STATUS DO TÚNEL").size(11.0).strong().color(TEXT_MUTED));
+                                ui.add_space(14.0);
+                                let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(84.0), egui::Sense::click());
+                                if response.clicked() && !self.installing {
+                                    if connected {
+                                        tunnel::stop_tunnel();
+                                        self.status_text = "Túnel desligado".into();
+                                        self.status_color = LOG_YELLOW;
+                                        self.open_enabled = false;
+                                    } else if singbox::config_path(&self.app_dir).is_file() {
+                                        self.status_text = "Iniciando o túnel...".into();
+                                        self.status_color = LOG_YELLOW;
+                                        self.spawn_start_only();
+                                    }
+                                }
+                                if response.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+                                let center = rect.center();
+                                let painter = ui.painter();
+                                if connected {
+                                    let pulse = (ui.ctx().input(|i| i.time) as f32 * 2.5).sin() * 0.5 + 0.5;
+                                    painter.circle_stroke(center, 46.0 + pulse * 5.0, egui::Stroke::new(2.0, LOG_GREEN.linear_multiply(0.35 * (1.0 - pulse))));
+                                }
+                                painter.circle_filled(center, 42.0, status_color.linear_multiply(0.15));
+                                painter.circle_stroke(center, 42.0, egui::Stroke::new(2.0, status_color));
+                                let icon_r = 15.0;
+                                let points: Vec<egui::Pos2> = (0..=28).map(|i| {
+                                    let angle = -std::f32::consts::FRAC_PI_2 + 0.55 + i as f32 / 28.0 * (std::f32::consts::TAU - 1.10);
+                                    center + egui::Vec2::new(angle.cos() * icon_r, angle.sin() * icon_r)
+                                }).collect();
+                                painter.add(egui::Shape::line(points, egui::Stroke::new(2.8, status_color)));
+                                painter.line_segment([center + egui::Vec2::new(0.0, -icon_r - 3.0), center], egui::Stroke::new(2.8, status_color));
+                                ui.add_space(12.0);
+                                ui.label(egui::RichText::new(if connected { "Conectado" } else { "Desconectado" }).size(24.0).strong().color(status_color));
+                                ui.label(egui::RichText::new(if connected { "Túnel em execução • clique para desligar" } else { "Túnel inativo • clique para iniciar" }).size(12.5).color(TEXT_MUTED));
+                                ui.add_space(16.0);
+                                ui.separator();
+                                ui.add_space(10.0);
+                                ui.columns(3, |cols| {
+                                    cols[0].vertical_centered(|ui| { ui.label(egui::RichText::new("DURAÇÃO").size(10.5).color(TEXT_MUTED)); ui.label(egui::RichText::new(self.formatted_uptime()).size(14.0).strong().monospace()); });
+                                    cols[1].vertical_centered(|ui| { ui.label(egui::RichText::new("DOWNLOAD").size(10.5).color(TEXT_MUTED)); ui.label(egui::RichText::new(Self::formatted_rate(self.download_rate)).size(14.0).strong().monospace().color(LOG_GREEN)); });
+                                    cols[2].vertical_centered(|ui| { ui.label(egui::RichText::new("UPLOAD").size(10.5).color(TEXT_MUTED)); ui.label(egui::RichText::new(Self::formatted_rate(self.upload_rate)).size(14.0).strong().monospace().color(BRAND_PINK)); });
+                                });
+                            });
+                        });
+
+                    ui.add_space(14.0);
+                    egui::Frame::NONE.fill(egui::Color32::from_rgb(42, 20, 36)).stroke(egui::Stroke::new(1.0, BRAND_PINK.linear_multiply(0.45))).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.horizontal(|ui| { ui.label(egui::RichText::new("◈").size(18.0).color(BRAND_PINK)); ui.add_space(6.0); ui.vertical(|ui| { ui.label(egui::RichText::new("Discord em túnel dividido").size(13.5).strong().color(TEXT_PRIMARY)); ui.label(egui::RichText::new("Apenas o tráfego do Discord passa pela VPN; o restante da ligação permanece normal.").size(12.0).color(TEXT_MUTED)); }); });
+                    });
+
+                    ui.add_space(18.0);
+                    ui.horizontal(|ui| { ui.label(egui::RichText::new("CONFIGURAÇÃO").size(11.5).strong().color(TEXT_MUTED)); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(egui::RichText::new("WireGuard Split-App Engine").size(11.0).color(TEXT_MUTED)); }); });
+                    egui::Frame::NONE.fill(BG_CARD).stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
+                        ui.horizontal(|ui| { ui.vertical(|ui| { ui.label(egui::RichText::new("Iniciar automaticamente no arranque/sessão").color(TEXT_PRIMARY)); ui.label(egui::RichText::new("Ativa o encaminhamento do Discord assim que iniciar sessão no sistema.").size(12.0).color(TEXT_MUTED)); }); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { toggle_switch(ui, &mut self.autostart); }); });
+                        ui.add_space(10.0); ui.separator(); ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Perfil de VPN salvo:").color(TEXT_MUTED));
+                            if !self.profiles.is_empty() { let current = self.active_profile.clone().unwrap_or_else(|| self.profiles[0].clone()); egui::ComboBox::from_id_salt("new_vpn_profile").selected_text(current).show_ui(ui, |ui| { for name in self.profiles.clone() { let active = self.active_profile.as_deref() == Some(name.as_str()); if ui.selectable_label(active, &name).clicked() && !active { self.status_text = format!("Mudando para '{name}'..."); self.spawn_switch_profile(name); } } }); }
+                            if ui.button("Remover").clicked() { if let Some(active) = self.active_profile.clone() { let _ = profiles::delete(&self.app_dir, &active); self.profiles = profiles::list(&self.app_dir); self.active_profile = profiles::active(&self.app_dir); } }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(egui::Button::new(egui::RichText::new("↥  Reconfigurar").strong()).fill(BRAND_PINK).corner_radius(egui::CornerRadius::same(8))).clicked() { self.start_file_selection(); }
+                            });
+                        });
+                    });
+
+                    ui.add_space(16.0);
+                    ui.columns(3, |cols| {
+                        if cols[0].add_enabled(!connected && !self.installing, egui::Button::new("●  Ligar túnel").min_size(egui::Vec2::new(cols[0].available_width(), 36.0))).clicked() { self.spawn_start_only(); }
+                        if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); self.status_text = "Túnel desligado".into(); self.open_enabled = false; }
+                        if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
+                    });
+
+                    ui.add_space(16.0);
+                    ui.add_space(18.0);
+                    ui.label(
+                        egui::RichText::new("DIAGNÓSTICOS E REGISTOS")
+                            .size(11.5)
+                            .strong()
+                            .color(TEXT_MUTED),
+                    );
+                    egui::Frame::NONE
+                        .fill(BG_CARD)
+                        .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(14, 12))
+                        .show(ui, |ui| {
+                            ui.set_min_width(ui.available_width());
+                            let mut text = format!(
+                                "=== status atual ===\n{}\n\n{}",
+                                self.status_text,
+                                collect_diagnostic_text(&self.app_dir),
+                            );
+                            egui::ScrollArea::vertical()
+                                .max_height(230.0)
+                                .show(ui, |ui| {
+                                    ui.add(
+                                        egui::TextEdit::multiline(&mut text)
+                                            .desired_width(ui.available_width())
+                                            .desired_rows(11)
+                                            .font(egui::TextStyle::Monospace),
+                                    );
+                                });
+                            ui.horizontal(|ui| {
+                                if ui.button("Copiar registro").clicked() {
+                                    ui.ctx().copy_text(text.clone());
+                                }
+                                if ui.button("Exportar diagnóstico").clicked() {
+                                    let _ = export_diagnostic_file(&self.app_dir, &text);
+                                }
+                            });
+                        });
+                });
+            });
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.render_new_interface(ui);
+    }
+}
+
+impl App {
+    #[allow(dead_code)]
+    fn ui_legacy(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.poll();
         if self.installing {
             ui.ctx()
@@ -918,8 +1171,8 @@ pub fn run() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([620.0, 740.0])
-            .with_min_inner_size([540.0, 680.0]),
+            .with_inner_size([720.0, 900.0])
+            .with_min_inner_size([640.0, 800.0]),
         ..Default::default()
     };
 
