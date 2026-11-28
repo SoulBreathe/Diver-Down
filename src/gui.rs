@@ -193,12 +193,8 @@ impl App {
         }
 
         self.networks.refresh(true);
-        let received: u64 = self.networks.iter().map(|(_, data)| data.received()).sum();
-        let transmitted: u64 = self
-            .networks
-            .iter()
-            .map(|(_, data)| data.transmitted())
-            .sum();
+        let received: u64 = self.networks.values().map(|data| data.received()).sum();
+        let transmitted: u64 = self.networks.values().map(|data| data.transmitted()).sum();
         let now = Instant::now();
         if let Some((previous_time, previous_received, previous_transmitted)) = self.last_traffic {
             let seconds = now.duration_since(previous_time).as_secs_f64();
@@ -637,7 +633,13 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Perfil de VPN salvo:").color(TEXT_MUTED));
                             if !self.profiles.is_empty() { let current = self.active_profile.clone().unwrap_or_else(|| self.profiles[0].clone()); egui::ComboBox::from_id_salt("new_vpn_profile").selected_text(current).show_ui(ui, |ui| { for name in self.profiles.clone() { let active = self.active_profile.as_deref() == Some(name.as_str()); if ui.selectable_label(active, &name).clicked() && !active { self.status_text = format!("Mudando para '{name}'..."); self.spawn_switch_profile(name); } } }); }
-                            if ui.button("Remover").clicked() { if let Some(active) = self.active_profile.clone() { let _ = profiles::delete(&self.app_dir, &active); self.profiles = profiles::list(&self.app_dir); self.active_profile = profiles::active(&self.app_dir); } }
+                            if ui.button("Remover").clicked()
+                                && let Some(active) = self.active_profile.clone()
+                            {
+                                let _ = profiles::delete(&self.app_dir, &active);
+                                self.profiles = profiles::list(&self.app_dir);
+                                self.active_profile = profiles::active(&self.app_dir);
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if ui.add(egui::Button::new(egui::RichText::new("↥  Reconfigurar").strong()).fill(BRAND_PINK).corner_radius(egui::CornerRadius::same(8))).clicked() { self.start_file_selection(); }
                             });
