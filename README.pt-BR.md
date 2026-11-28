@@ -79,11 +79,28 @@ No Linux, a compilação exige os headers de desenvolvimento GTK/X11/Wayland par
 
 ## Rodando
 
+### Windows
+
+Para uma instalação organizada, gere o executável e compile o instalador com o Inno Setup:
+
+```powershell
+cargo build --release
+iscc packaging\windows\diver-down.iss
+```
+
+O instalador será gerado em `target/installer/diver-down-setup.exe` e instalará o aplicativo em `C:\Program Files\Diver Down`. Ele também pode criar atalhos no Menu Iniciar e na Área de Trabalho.
+
+O aplicativo mantém o `sing-box`, `wintun.dll`, configurações, perfis e logs dentro da pasta instalada. Como a pasta fica em `Program Files`, o aplicativo solicita elevação pelo UAC antes de criar ou atualizar esses arquivos.
+
+Não execute o `diver-down.exe` diretamente da pasta de downloads se quiser uma instalação organizada; use o instalador.
+
+### Linux
+
 ```sh
 ./diver-down
 ```
 
-Na primeira execução, o app solicitará privilégios de administrador (UAC ou `pkexec`) para criar a interface virtual TUN.
+Na primeira execução, o app solicitará privilégios de administrador (`pkexec` ou `sudo`) para criar a interface virtual TUN.
 
 1. Clique em **Select VPN config file & Install**.
 2. Escolha um arquivo `.conf` do WireGuard fornecido pela sua VPN.

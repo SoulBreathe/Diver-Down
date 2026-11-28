@@ -39,11 +39,27 @@ jobs:
             - name: Build release binary
               run: cargo build --release --locked --target ${{ matrix.target }}
 
-            # Pega o .exe solto e apenas renomeia, sem zipar
+            - name: Prepare Windows installer input
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: |
+                  New-Item -ItemType Directory -Force target\release | Out-Null
+                  Copy-Item target\${{ matrix.target }}\release\diver-down.exe target\release\diver-down.exe
+
+            - name: Install Inno Setup
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: choco install innosetup --yes --no-progress
+
+            - name: Build Windows installer
+              if: runner.os == 'Windows'
+              shell: pwsh
+              run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\windows\diver-down.iss'
+
             - name: Prepare Windows EXE
               if: runner.os == 'Windows'
-              run: |
-                  mv target\${{ matrix.target }}\release\diver-down.exe diver-down-windows-amd64.exe
+              shell: pwsh
+              run: Copy-Item target\${{ matrix.target }}\release\diver-down.exe diver-down-windows-amd64.exe
 
             - name: Package Linux (AppImage)
               if: runner.os == 'Linux'
@@ -60,12 +76,12 @@ jobs:
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
 
-            # Agora faz o upload do .exe direto
             - name: Upload to GitHub Releases
               uses: softprops/action-gh-release@v2
               with:
                   files: |
                       diver-down-windows-amd64.exe
+                      target/installer/diver-down-setup.exe
                       packaging/appimage/*.AppImage
                   draft: false
                   prerelease: false
