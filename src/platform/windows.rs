@@ -88,11 +88,18 @@ pub fn default_interface() -> Option<String> {
     // Fallback para ambientes em que os cmdlets de rede do PowerShell não estão disponíveis.
     let route_out = Command::new("route").args(["print", "-4"]).output().ok()?;
     let route_text = String::from_utf8_lossy(&route_out.stdout);
-    let local_ip = route_text.lines().filter_map(|line| {
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        (cols.len() == 5 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0")
-            .then(|| (cols[4].parse::<u32>().ok()?, cols[3].to_string()))
-    }).min_by_key(|(metric, _)| *metric)?.1;
+    let local_ip = route_text
+        .lines()
+        .filter_map(|line| {
+            let cols: Vec<&str> = line.split_whitespace().collect();
+            if cols.len() == 5 && cols[0] == "0.0.0.0" && cols[1] == "0.0.0.0" {
+                Some((cols[4].parse::<u32>().ok()?, cols[3].to_string()))
+            } else {
+                None
+            }
+        })
+        .min_by_key(|(metric, _)| *metric)?
+        .1;
 
     let addr_out = Command::new("netsh")
         .args(["interface", "ipv4", "show", "addresses"])

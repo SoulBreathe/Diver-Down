@@ -7,7 +7,6 @@ license = "MIT"
 
 [dependencies]
 anyhow = "1.0.104"
-dirs = "7.0.0"
 eframe = "0.37.0"
 egui = "0.37.0"
 flate2 = "1.1.10"
@@ -18,6 +17,9 @@ sysinfo = "0.39.6"
 tar = "0.4.46"
 ureq = { version = "3.4.2", features = ["json"] }
 zip = "9.0.5"
+
+[target.'cfg(not(windows))'.dependencies]
+dirs = "7.0.0"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
