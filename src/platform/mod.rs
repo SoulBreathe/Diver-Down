@@ -63,39 +63,6 @@ pub fn launch_discord() -> bool {
     imp_launch_discord()
 }
 
-/// Verifica se alguma versão conhecida do Discord está em execução.
-pub fn discord_running() -> bool {
-    let names = crate::config::discord_process_names();
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().any(|p| {
-        let name = p.name().to_string_lossy();
-        names.iter().any(|want| name.eq_ignore_ascii_case(want))
-    })
-}
-
-/// Encerra todos os processos do Discord em execução.
-#[allow(dead_code)]
-pub fn kill_discord() {
-    let names = crate::config::discord_process_names();
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    for p in sys.processes().values() {
-        let name = p.name().to_string_lossy();
-        if names.iter().any(|want| name.eq_ignore_ascii_case(want)) {
-            p.kill();
-        }
-    }
-    std::thread::sleep(std::time::Duration::from_millis(500));
-}
-
-/// Reinicia o Discord para recriar as conexões pelo túnel.
-#[allow(dead_code)]
-pub fn restart_discord() -> bool {
-    kill_discord();
-    launch_discord()
-}
-
 /// Retorna o agente Polkit em execução, se houver.
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_agent() -> Option<String> {
