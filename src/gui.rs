@@ -15,6 +15,29 @@ const SURFACE: egui::Color32 = egui::Color32::from_rgb(29, 29, 42);
 const SURFACE_LIGHT: egui::Color32 = egui::Color32::from_rgb(37, 37, 53);
 
 const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(170, 170, 185);
+const BG_WINDOW: egui::Color32 = egui::Color32::from_rgb(13, 14, 18);
+const BG_CARD: egui::Color32 = egui::Color32::from_rgb(23, 25, 34);
+const BG_CARD_ELEVATED: egui::Color32 = egui::Color32::from_rgb(30, 33, 46);
+const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(42, 46, 62);
+
+const DISCORD_BLURPLE: egui::Color32 = egui::Color32::from_rgb(88, 101, 242);
+const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(243, 244, 246);
+
+fn configure_theme(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = BG_WINDOW;
+    visuals.panel_fill = BG_WINDOW;
+    visuals.extreme_bg_color = egui::Color32::from_rgb(10, 11, 14);
+    visuals.widgets.noninteractive.bg_fill = BG_CARD;
+    visuals.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0, TEXT_PRIMARY);
+    visuals.widgets.inactive.bg_fill = BG_CARD_ELEVATED;
+    visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(40, 44, 60);
+    visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(8);
+    visuals.widgets.active.bg_fill = egui::Color32::from_rgb(50, 55, 74);
+    visuals.widgets.active.corner_radius = egui::CornerRadius::same(8);
+    ctx.set_visuals(visuals);
+}
 
 enum Msg {
     Progress(String),
@@ -40,6 +63,7 @@ struct App {
     show_diagnostics: bool,
     current_interface: Option<String>,
     last_diag_refresh: Instant,
+    connected_since: Option<Instant>,
 }
 
 impl App {
@@ -77,6 +101,7 @@ impl App {
             show_diagnostics: false,
             current_interface: platform::default_interface(),
             last_diag_refresh: Instant::now(),
+            connected_since: running.then(Instant::now),
         };
 
         if installed && !running {
@@ -106,6 +131,14 @@ impl App {
     }
 
     fn poll(&mut self) {
+        if singbox::is_tunnel_running() {
+            if self.connected_since.is_none() {
+                self.connected_since = Some(Instant::now());
+            }
+        } else {
+            self.connected_since = None;
+        }
+
         let mut finished = None;
         if let Some(rx) = &self.rx {
             while let Ok(msg) = rx.try_recv() {
@@ -140,6 +173,19 @@ impl App {
             self.current_interface = platform::default_interface();
             self.last_diag_refresh = Instant::now();
         }
+    }
+
+    fn formatted_uptime(&self) -> String {
+        let seconds = self
+            .connected_since
+            .map(|start| start.elapsed().as_secs())
+            .unwrap_or(0);
+        format!(
+            "{:02}:{:02}:{:02}",
+            seconds / 3600,
+            (seconds / 60) % 60,
+            seconds % 60
+        )
     }
 }
 
@@ -421,13 +467,33 @@ impl eframe::App for App {
                 ui.horizontal(|ui| {
                     ui.add_space(16.0);
                     ui.vertical(|ui| {
-                        ui.heading(egui::RichText::new("Diver Down").color(BRAND_PINK).strong());
+                        ui.horizontal(|ui| {
+                            ui.heading(
+                                egui::RichText::new("Diver Down").color(BRAND_PINK).strong(),
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                    .size(11.0)
+                                    .color(TEXT_MUTED),
+                            );
+                        });
                         ui.label(
                             egui::RichText::new("Roteamento seguro somente para o Discord")
                                 .color(TEXT_MUTED),
                         );
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                self.open_enabled && !self.installing,
+                                egui::Button::new("◉  Abrir Discord")
+                                    .fill(DISCORD_BLURPLE)
+                                    .corner_radius(egui::CornerRadius::same(8)),
+                            )
+                            .clicked()
+                        {
+                            platform::launch_discord();
+                        }
                         if ui.button("×").on_hover_text("Fechar").clicked() {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -441,21 +507,92 @@ impl eframe::App for App {
             .show(ui, |ui| {
             ui.add_space(22.0);
             let tunnel_running = singbox::is_tunnel_running();
+            let status_color = if tunnel_running { LOG_GREEN } else { LOG_RED };
             egui::Frame::NONE
-                .fill(SURFACE)
-                .corner_radius(egui::CornerRadius::same(14))
+                .fill(BG_CARD)
+                .stroke(egui::Stroke::new(1.0, status_color.linear_multiply(0.35)))
+                .corner_radius(egui::CornerRadius::same(16))
                 .inner_margin(egui::Margin::same(22))
                 .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("STATUS DO TÚNEL").color(TEXT_MUTED).small());
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new(if tunnel_running { "Conectado" } else { "Desconectado" })
-                            .color(if tunnel_running { LOG_GREEN } else { self.status_color })
-                            .size(26.0)
-                            .strong());
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(self.status_text.as_str()).color(TEXT_MUTED));
+                    ui.horizontal(|ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("ESTADO DO TÚNEL")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(TEXT_MUTED),
+                            );
+                            ui.add_space(8.0);
 
+                            let (rect, response) = ui.allocate_exact_size(
+                                egui::Vec2::splat(70.0),
+                                egui::Sense::click(),
+                            );
+                            if response.clicked() && !self.installing {
+                                if tunnel_running {
+                                    tunnel::stop_tunnel();
+                                    self.status_text = "Túnel desligado".into();
+                                    self.status_color = LOG_YELLOW;
+                                    self.open_enabled = false;
+                                } else if singbox::config_path(&self.app_dir).is_file() {
+                                    self.status_text = "Iniciando o túnel...".into();
+                                    self.status_color = LOG_YELLOW;
+                                    self.spawn_start_only();
+                                }
+                            }
+                            if response.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            let center = rect.center();
+                            let painter = ui.painter();
+                            painter.circle_filled(center, 35.0, status_color.linear_multiply(0.15));
+                            painter.circle_stroke(center, 35.0, egui::Stroke::new(2.0, status_color));
+                            painter.circle_stroke(center, 41.0, egui::Stroke::new(1.0, status_color.linear_multiply(0.35)));
+                            painter.line_segment(
+                                [center + egui::Vec2::new(0.0, -13.0), center + egui::Vec2::new(0.0, 1.0)],
+                                egui::Stroke::new(2.6, status_color),
+                            );
+                            painter.circle_stroke(center, 13.0, egui::Stroke::new(2.6, status_color));
+                        });
+
+                        ui.add_space(18.0);
+                        ui.vertical(|ui| {
+                            ui.add_space(18.0);
+                            ui.label(
+                                egui::RichText::new(if tunnel_running { "Conectado" } else { "Desconectado" })
+                                    .size(26.0)
+                                    .strong()
+                                    .color(status_color),
+                            );
+                            ui.label(
+                                egui::RichText::new(if tunnel_running {
+                                    format!("Túnel em execução • Perfil {}", self.active_profile.as_deref().unwrap_or("padrão"))
+                                } else {
+                                    "Túnel inativo • clique no botão para iniciar".to_string()
+                                })
+                                .size(12.5)
+                                .color(TEXT_MUTED),
+                            );
+                        });
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            egui::Frame::NONE
+                                .fill(egui::Color32::from_rgb(14, 16, 21))
+                                .corner_radius(egui::CornerRadius::same(10))
+                                .inner_margin(egui::Margin::same(12))
+                                .show(ui, |ui| {
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new("SESSÃO").size(10.0).color(TEXT_MUTED));
+                                            ui.label(egui::RichText::new(self.formatted_uptime()).monospace().strong());
+                                        });
+                                        ui.add_space(8.0);
+                                        ui.label(egui::RichText::new("DOWNLOAD     — KB/s").size(11.0).color(LOG_GREEN));
+                                        ui.add_space(4.0);
+                                        ui.label(egui::RichText::new("UPLOAD          — KB/s").size(11.0).color(BRAND_PINK));
+                                    });
+                                });
+                        });
                     });
                 });
 
@@ -476,9 +613,29 @@ impl eframe::App for App {
                     });
                 });
 
-            ui.add_space(12.0);
-            ui.heading(egui::RichText::new("Configuração").size(17.0));
-            ui.checkbox(&mut self.autostart, "Iniciar automaticamente na inicialização/login");
+            ui.add_space(18.0);
+            ui.label(
+                egui::RichText::new("CONFIGURAÇÃO")
+                    .size(11.5)
+                    .strong()
+                    .color(TEXT_MUTED),
+            );
+            egui::Frame::NONE
+                .fill(BG_CARD)
+                .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE))
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new("Iniciar automaticamente na inicialização/login")
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            toggle_switch(ui, &mut self.autostart);
+                        });
+                    });
+                });
 
             if !self.profiles.is_empty() {
                 ui.add_space(10.0);
@@ -596,15 +753,6 @@ impl eframe::App for App {
             ui.add_space(6.0);
             ui.label("Ainda não tem um arquivo .conf? Obtenha um com seu provedor de VPN.");
 
-            ui.add_space(10.0);
-            ui.add_enabled_ui(self.open_enabled && !self.installing, |ui| {
-                if ui
-                    .add_sized(egui::vec2(180.0, 32.0), egui::Button::new("Abrir Discord"))
-                    .clicked()
-                {
-                    platform::launch_discord();
-                }
-            });
 
             if self.offer_discord_restart {
                 ui.add_space(8.0);
@@ -707,6 +855,28 @@ impl eframe::App for App {
     }
 }
 
+fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let desired_size = egui::vec2(42.0, 22.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+
+    let animated = ui.ctx().animate_bool_responsive(response.id, *on);
+    let background = if *on {
+        BRAND_PINK
+    } else {
+        egui::Color32::from_rgb(55, 60, 78)
+    };
+    ui.painter()
+        .rect_filled(rect, egui::CornerRadius::same(11), background);
+    let x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), animated);
+    ui.painter()
+        .circle_filled(egui::pos2(x, rect.center().y), 8.0, egui::Color32::WHITE);
+    response
+}
+
 fn read_tail(path: &Path, max_bytes: usize) -> Option<String> {
     let data = std::fs::read(path).ok()?;
     let start = data.len().saturating_sub(max_bytes);
@@ -748,15 +918,18 @@ pub fn run() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([860.0, 680.0])
-            .with_min_inner_size([720.0, 560.0]),
+            .with_inner_size([620.0, 740.0])
+            .with_min_inner_size([540.0, 680.0]),
         ..Default::default()
     };
 
     eframe::run_native(
         "Diver Down",
         options,
-        Box::new(move |_cc| Ok(Box::new(App::new(app_dir)))),
+        Box::new(move |cc| {
+            configure_theme(&cc.egui_ctx);
+            Ok(Box::new(App::new(app_dir)))
+        }),
     )
     .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))
 }
