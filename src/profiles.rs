@@ -1,8 +1,4 @@
-//! Manages saved WireGuard VPN profiles.
-//!
-//! Allows users to store multiple configurations simultaneously and switch
-//! between them. Profiles are stored as verbatim `.conf` files in
-//! `<app_dir>/profiles/`, alongside a JSON index tracking the active selection.
+//! Gerencia os perfis WireGuard salvos pelo usuário.
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -18,7 +14,7 @@ fn index_path(app_dir: &Path) -> PathBuf {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
-    /// The list of profile names, ordered chronologically by addition.
+    /// Nomes dos perfis na ordem em que foram adicionados.
     profiles: Vec<String>,
     active: Option<String>,
 }
@@ -36,7 +32,7 @@ fn save_index(app_dir: &Path, index: &Index) -> Result<()> {
         .context("writing profiles.json")
 }
 
-/// Converts a user-facing profile name into a safe, filesystem-friendly string.
+/// Converte o nome do perfil para um formato seguro no sistema de arquivos.
 fn slugify(name: &str) -> String {
     let slug: String = name
         .chars()
@@ -59,18 +55,17 @@ fn conf_path(app_dir: &Path, slug: &str) -> PathBuf {
     profiles_dir(app_dir).join(format!("{slug}.conf"))
 }
 
-/// Returns the names of all saved profiles, in the order they were added.
+/// Retorna os nomes dos perfis salvos na ordem de criação.
 pub fn list(app_dir: &Path) -> Vec<String> {
     load_index(app_dir).profiles
 }
 
-/// Returns the name of the currently active profile, if any.
+/// Retorna o perfil atualmente ativo, se houver.
 pub fn active(app_dir: &Path) -> Option<String> {
     load_index(app_dir).active
 }
 
-/// Saves `conf_text` as a new profile, overwriting any existing profile with
-/// the same name, and marks it as active. Returns the slugified filesystem name.
+/// Salva o arquivo como perfil e marca-o como ativo.
 pub fn save(app_dir: &Path, desired_name: &str, conf_text: &str) -> Result<String> {
     let slug = slugify(desired_name);
     std::fs::create_dir_all(profiles_dir(app_dir))?;
@@ -86,15 +81,13 @@ pub fn save(app_dir: &Path, desired_name: &str, conf_text: &str) -> Result<Strin
     Ok(slug)
 }
 
-/// Reads the raw `.conf` contents of a saved profile.
+/// Lê o conteúdo original do perfil salvo.
 pub fn read(app_dir: &Path, name: &str) -> Result<String> {
     std::fs::read_to_string(conf_path(app_dir, name))
         .with_context(|| format!("reading saved profile '{name}'"))
 }
 
-/// Marks the specified profile as active.
-/// Note: This only updates the state; the caller is responsible for rebuilding
-/// the tunnel configuration.
+/// Marca o perfil informado como ativo.
 pub fn set_active(app_dir: &Path, name: &str) -> Result<()> {
     let mut index = load_index(app_dir);
     if !index.profiles.iter().any(|p| p == name) {
@@ -104,8 +97,7 @@ pub fn set_active(app_dir: &Path, name: &str) -> Result<()> {
     save_index(app_dir, &index)
 }
 
-/// Deletes a saved profile. If the active profile is deleted, the active
-/// selection is cleared.
+/// Exclui um perfil salvo e limpa a seleção se ele estiver ativo.
 pub fn delete(app_dir: &Path, name: &str) -> Result<()> {
     let _ = std::fs::remove_file(conf_path(app_dir, name));
     let mut index = load_index(app_dir);
@@ -116,8 +108,7 @@ pub fn delete(app_dir: &Path, name: &str) -> Result<()> {
     save_index(app_dir, &index)
 }
 
-/// Generates a unique display name for a newly imported `.conf` file,
-/// appending a numeric suffix if a profile with the same name already exists.
+/// Gera um nome único para um arquivo `.conf` importado.
 pub fn unique_name_for(app_dir: &Path, conf_path: &Path) -> String {
     let base = conf_path
         .file_stem()

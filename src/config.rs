@@ -1,16 +1,16 @@
-//! Parses a WireGuard `.conf` export and generates a sing-box `config.json`
-//! to create the Discord-only split tunnel.
+//! Lê um arquivo WireGuard `.conf` e gera a configuração do sing-box.
 
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 
-/// Essential fields extracted from a WireGuard `.conf` file.
-/// Additional fields (e.g., other peers, PresharedKey) are intentionally ignored.
+/// Campos necessários extraídos de um arquivo WireGuard.
+/// Campos adicionais e outros peers são ignorados de propósito.
 #[derive(Debug, Clone)]
 pub struct WireGuardConf {
     pub private_key: String,
     pub address_v4: Option<String>,
     pub address_v6: Option<String>,
+    pub dns_servers: Vec<String>,
     pub public_key: String,
     pub endpoint_host: String,
     pub endpoint_port: u16,
@@ -35,6 +35,13 @@ impl WireGuardConf {
             .context("missing PrivateKey in .conf")?
             .to_string();
         let address_raw = field(content, "Address").context("missing Address in .conf")?;
+        let dns_servers = field(content, "DNS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|server| !server.is_empty())
+            .map(str::to_string)
+            .collect();
         let public_key = field(content, "PublicKey")
             .context("missing PublicKey in .conf")?
             .to_string();
@@ -67,6 +74,7 @@ impl WireGuardConf {
             private_key,
             address_v4,
             address_v6,
+            dns_servers,
             public_key,
             endpoint_host: host.to_string(),
             endpoint_port: port,
@@ -74,9 +82,7 @@ impl WireGuardConf {
     }
 }
 
-/// Returns a list of known Discord process names for the current platform,
-/// including official clients (Stable, PTB, Canary) and popular alternatives
-/// (Vesktop, Equibop). These are used by sing-box to identify and route traffic.
+/// Retorna os nomes de processo do Discord reconhecidos em cada plataforma.
 pub fn discord_process_names() -> Vec<&'static str> {
     if cfg!(target_os = "windows") {
         vec!["Discord.exe", "Update.exe", "Equibop.exe", "Vesktop.exe"]
@@ -92,15 +98,31 @@ pub fn discord_process_names() -> Vec<&'static str> {
     }
 }
 
-/// Builds the sing-box `config.json` configuration.
-/// If provided, `physical_interface` forces the direct outbound traffic to use
-/// the specified network adapter. If `None`, it relies on the OS's default routing.
+/// Gera o `config.json` do sing-box.
+/// Quando informada, a interface vincula o tráfego direto à rota ativa.
 pub fn build_singbox_config(
     conf: &WireGuardConf,
     physical_interface: Option<&str>,
 ) -> Result<Value> {
     let mut endpoint_addresses = Vec::new();
     let mut allowed_ips = Vec::new();
+    let dns_server = conf.dns_servers.first().cloned();
+    let dns_vpn = dns_server
+        .as_ref()
+        .map(|server| {
+            json!({
+                "type": "udp",
+                "tag": "dns-vpn",
+                "server": server,
+                "server_port": 53,
+                "detour": "vpn",
+            })
+        })
+        .unwrap_or_else(|| json!({
+            "type": "local",
+            "tag": "dns-vpn",
+            "detour": "direct",
+        }));
     let mut tun_addresses = vec!["172.19.0.1/30".to_string()];
     let mut tun_route_addresses = vec!["0.0.0.0/0".to_string()];
 
@@ -115,14 +137,14 @@ pub fn build_singbox_config(
         tun_route_addresses.push("::/0".to_string());
     }
 
-    // Prevent the TUN interface from capturing IPv6 traffic if no IPv6 address is available.
+
     let dns_strategy = if conf.address_v6.is_some() {
         "prefer_ipv4"
     } else {
         "ipv4_only"
     };
 
-    // Exclude the VPN server's IP from the TUN routes to prevent routing loops.
+
     let mut route_exclude_address: Vec<String> = Vec::new();
     if conf.endpoint_host.parse::<std::net::Ipv4Addr>().is_ok() {
         route_exclude_address.push(format!("{}/32", conf.endpoint_host));
@@ -130,7 +152,7 @@ pub fn build_singbox_config(
 
     let discord_processes = discord_process_names();
 
-    // Route all non-Discord traffic directly to the physical interface, bypassing the TUN.
+
     let mut direct_outbound = json!({
         "type": "direct",
         "tag": "direct",
@@ -147,8 +169,7 @@ pub fn build_singbox_config(
         "address": endpoint_addresses,
         "private_key": conf.private_key,
         "mtu": 1408,
-        // Route the WireGuard endpoint through the 'direct' outbound to avoid bind errors
-        // on networks without IPv6 support.
+        // Mantém o endpoint fora do TUN para evitar um loop de roteamento.
         "detour": "direct",
         "peers": [
             {
@@ -172,12 +193,12 @@ pub fn build_singbox_config(
     });
 
     let config = json!({
-        // Restrict logging to warnings to avoid spamming the log with every system connection.
+        // Registra apenas avisos para evitar logs excessivamente grandes.
         "log": { "level": "warn", "output": "sing-box.log", "timestamp": true },
         "dns": {
             "servers": [
-                { "type": "udp", "tag": "dns-direct", "server": "1.1.1.1", "server_port": 53, "detour": "direct" },
-                { "type": "udp", "tag": "dns-vpn", "server": "1.1.1.1", "server_port": 53, "detour": "vpn" },
+                { "type": "local", "tag": "dns-direct", "detour": "direct" },
+                dns_vpn,
             ],
             "rules": [
                 { "process_name": discord_processes, "action": "route", "server": "dns-vpn" },
@@ -194,7 +215,7 @@ pub fn build_singbox_config(
                 "mtu": 1400,
                 "auto_route": true,
                 "route_address": tun_route_addresses,
-                // Disabled to maintain split-tunnel behavior.
+                // Mantém o roteamento dividido entre Discord e o restante do sistema.
                 "strict_route": false,
                 "stack": "system",
                 "route_exclude_address": route_exclude_address,
@@ -228,6 +249,7 @@ AllowedIPs = 0.0.0.0/0, ::/0
         let conf = WireGuardConf::parse(SAMPLE_V4).unwrap();
         assert_eq!(conf.address_v4.as_deref(), Some("10.2.0.2/32"));
         assert_eq!(conf.address_v6, None);
+        assert_eq!(conf.dns_servers, vec!["10.2.0.1"]);
         assert_eq!(conf.endpoint_host, "185.159.157.1");
         assert_eq!(conf.endpoint_port, 51820);
     }
@@ -237,9 +259,19 @@ AllowedIPs = 0.0.0.0/0, ::/0
         let conf = WireGuardConf::parse(SAMPLE_V4).unwrap();
         let cfg = build_singbox_config(&conf, Some("eth0")).unwrap();
         assert_eq!(cfg["dns"]["strategy"], "ipv4_only");
+        assert_eq!(cfg["dns"]["servers"][1]["server"], "10.2.0.1");
         assert_eq!(cfg["outbounds"][0]["bind_interface"], "eth0");
         assert_eq!(cfg["inbounds"][0]["route_address"][0], "0.0.0.0/0");
         assert!(cfg["inbounds"][0]["route_address"].get(1).is_none());
+    }
+
+    #[test]
+    fn uses_local_dns_without_provider_dns() {
+        let conf = WireGuardConf::parse(&SAMPLE_V4.replace("DNS = 10.2.0.1\n", "")).unwrap();
+        let cfg = build_singbox_config(&conf, None).unwrap();
+        assert_eq!(cfg["dns"]["servers"][0]["type"], "local");
+        assert_eq!(cfg["dns"]["servers"][1]["type"], "local");
+        assert!(cfg["outbounds"][0].get("bind_interface").is_none());
     }
 
     #[test]

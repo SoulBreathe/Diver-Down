@@ -1,7 +1,4 @@
-//! Manages the lifecycle and provisioning of the sing-box process.
-//!
-//! Handles downloading dependencies (sing-box, wintun), starting and stopping
-//! the background tunnel process, and verifying system internet connectivity.
+//! Baixa, inicia e monitora o processo do sing-box.
 
 use anyhow::{Context, Result, bail};
 use std::io::Read;
@@ -11,8 +8,7 @@ use std::process::{Child, Stdio};
 use std::time::Duration;
 use sysinfo::System;
 
-/// Minimum required sing-box version (1.12 introduced rule actions and endpoints).
-/// Older binaries will fail to load the generated config properly.
+/// Versão mínima compatível com a configuração gerada.
 const MIN_VERSION: (u32, u32, u32) = (1, 12, 0);
 
 fn singbox_bin_name() -> &'static str {
@@ -79,7 +75,7 @@ fn github_asset_suffix() -> &'static str {
     }
 }
 
-/// Downloads the latest sing-box release if it is missing or outdated.
+/// Baixa o sing-box quando ele está ausente ou desatualizado.
 pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
     std::fs::create_dir_all(app_dir)?;
     let exe = singbox_path(app_dir);
@@ -88,18 +84,18 @@ pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> 
         if let Some(v) = installed_version(&exe)
             && v >= MIN_VERSION
         {
-            on_progress("sing-box already present.");
+            on_progress("sing-box já está instalado.");
             return Ok(());
         }
-        on_progress("sing-box is outdated - updating...");
+        on_progress("Atualizando o sing-box...");
         if std::fs::remove_file(&exe).is_err() {
             bail!(
-                "An old sing-box is in use and can't be replaced. Stop the tunnel and try again."
+                "Uma versão antiga do sing-box está em uso e não pode ser substituída. Pare o túnel e tente novamente."
             );
         }
     }
 
-    on_progress("Downloading sing-box...");
+    on_progress("Baixando o sing-box...");
     let release: GhRelease =
         ureq::get("https://api.github.com/repos/SagerNet/sing-box/releases/latest")
             .header("User-Agent", "diver-down")
@@ -141,20 +137,19 @@ pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> 
 
     let _ = std::fs::remove_file(&archive_path);
     let _ = std::fs::remove_dir_all(&extract_dir);
-    on_progress("sing-box downloaded.");
+    on_progress("sing-box baixado.");
     Ok(())
 }
 
-/// Windows-only: Downloads the `wintun.dll` driver required for TUN support.
-/// (Linux uses the kernel's native TUN driver, so this is a no-op).
+/// Baixa o `wintun.dll` necessário para o TUN no Windows.
 #[cfg(target_os = "windows")]
 pub fn ensure_wintun(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
     let dll = app_dir.join("wintun.dll");
     if dll.is_file() {
-        on_progress("wintun.dll already present.");
+        on_progress("wintun.dll já está instalado.");
         return Ok(());
     }
-    on_progress("Downloading wintun driver...");
+    on_progress("Baixando o driver wintun...");
     let zip_path = app_dir.join("wintun_temp.zip");
     download_to_file("https://www.wintun.net/builds/wintun-0.14.1.zip", &zip_path)?;
 
@@ -168,7 +163,7 @@ pub fn ensure_wintun(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
 
     let _ = std::fs::remove_file(&zip_path);
     let _ = std::fs::remove_dir_all(&extract_dir);
-    on_progress("wintun driver downloaded.");
+    on_progress("Driver wintun baixado.");
     Ok(())
 }
 
@@ -202,7 +197,7 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-// Local wrappers to abstract the underlying compression crates.
+
 fn flate2_decoder(file: std::fs::File) -> Result<flate2::read::GzDecoder<std::fs::File>> {
     Ok(flate2::read::GzDecoder::new(file))
 }
@@ -238,7 +233,7 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Checks if any sing-box process is currently running on the system.
+/// Verifica se já existe um processo do sing-box em execução.
 pub fn is_tunnel_running() -> bool {
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
@@ -263,8 +258,7 @@ pub fn stop_tunnel() {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-/// Deletes `sing-box.log` if it exceeds 20MB to prevent unbounded growth,
-/// as sing-box lacks native log rotation.
+/// Remove o log quando ele ultrapassa 20 MB.
 pub fn reset_oversized_log(app_dir: &Path) {
     let log = log_path(app_dir);
     if let Ok(meta) = std::fs::metadata(&log)
@@ -274,8 +268,7 @@ pub fn reset_oversized_log(app_dir: &Path) {
     }
 }
 
-/// Spawns the sing-box process detached. On Windows, ensures no console
-/// window is created during execution.
+/// Inicia o sing-box sem abrir uma janela de console no Windows.
 pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
     let exe = singbox_path(app_dir);
     let mut cmd = std::process::Command::new(&exe);
@@ -296,25 +289,18 @@ pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
         .with_context(|| format!("failed to start {}", exe.display()))
 }
 
-/// Verifies that the system can still reach the internet while the tunnel is active.
-/// Both checks are essential:
-/// - TCP connect ensures non-Discord packets bypass the TUN.
-/// - DNS lookup ensures name resolution isn't improperly routed into the TUN.
+/// Verifica a conectividade usando o resolvedor e a rota atuais do sistema.
 pub fn connectivity_ok() -> bool {
-    let tcp_ok =
-        TcpStream::connect_timeout(&"1.1.1.1:443".parse().unwrap(), Duration::from_secs(4)).is_ok();
-    if !tcp_ok {
+    let Ok(addresses) = "example.com:443".to_socket_addrs() else {
         return false;
-    }
-    "cloudflare.com:443"
-        .to_socket_addrs()
-        .map(|mut it| it.next().is_some())
-        .unwrap_or(false)
+    };
+
+    addresses
+        .take(4)
+        .any(|address| TcpStream::connect_timeout(&address, Duration::from_secs(4)).is_ok())
 }
 
-/// Waits briefly for the TUN adapter to initialize.
-/// Prevents premature connectivity checks that would falsely read as a dead
-/// tunnel and trigger an unnecessary rollback.
+/// Aguarda o TUN inicializar antes de testar a conectividade.
 pub fn wait_for_tun_adapter(timeout: Duration) {
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {

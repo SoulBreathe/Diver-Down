@@ -1,16 +1,11 @@
-//! Manages the VPN tunnel lifecycle.
-//!
-//! Handles starting, stopping, and restarting the tunnel, along with a safety
-//! net that rolls back the tunnel if it breaks system connectivity. This logic
-//! is shared between the GUI and the headless autostart entry point.
+//! Controla o ciclo de vida do túnel e desfaz alterações quando a conexão cai.
 
 use crate::{platform, singbox};
 use anyhow::{Result, bail};
 use std::path::Path;
 use std::time::Duration;
 
-/// Represents the result of a tunnel start attempt, distinguishing between
-/// success, existing instances, initialization failures, and safety rollbacks.
+/// Resultado de uma tentativa de inicialização do túnel.
 pub enum StartOutcome {
     Running,
     AlreadyRunning,
@@ -18,9 +13,7 @@ pub enum StartOutcome {
     RolledBack,
 }
 
-/// Updates `config.json` with the current default network interface.
-/// This ensures non-Discord traffic continues to route outside the TUN adapter
-/// even if the active physical network interface changes (e.g., Ethernet to Wi-Fi).
+/// Atualiza a interface usada pelo tráfego que não é do Discord.
 pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
     let config_path = singbox::config_path(app_dir);
     if !config_path.is_file() {
@@ -39,26 +32,26 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Starts the tunnel, waits for the TUN adapter to initialize, and verifies
-/// system connectivity. If the tunnel breaks global internet access, it is
-/// immediately stopped and rolled back to preserve the host's connection.
+/// Inicia o túnel, aguarda o TUN e verifica a conectividade do sistema.
 pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     if singbox::is_tunnel_running() {
         return Ok(StartOutcome::AlreadyRunning);
     }
 
+    // O TUN do app está parado, então a rota detectada pertence à rede ativa.
+    refresh_interface_binding(app_dir)?;
     singbox::spawn_tunnel(app_dir)?;
     std::thread::sleep(Duration::from_secs(2));
 
     if !singbox::is_tunnel_running() {
-        on_progress("Tunnel failed to start.");
+        on_progress("Não foi possível iniciar o túnel.");
         return Ok(StartOutcome::FailedToStart);
     }
 
-    on_progress("Waiting for the tunnel adapter...");
+    on_progress("Aguardando o adaptador do túnel...");
     singbox::wait_for_tun_adapter(Duration::from_secs(40));
 
-    on_progress("Verifying connectivity...");
+    on_progress("Verificando a conectividade...");
     let mut ok = false;
     for _ in 0..6 {
         if singbox::connectivity_ok() {
@@ -73,25 +66,22 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
 
     if !ok {
         singbox::stop_tunnel();
-        on_progress("Tunnel rolled back.");
+        on_progress("As alterações foram revertidas.");
         return Ok(StartOutcome::RolledBack);
     }
 
-    on_progress("Tunnel started.");
+    on_progress("Túnel iniciado.");
     Ok(StartOutcome::Running)
 }
 
-/// Restarts the tunnel to apply configuration changes.
-/// Required because an existing sing-box process will not dynamically reload
-/// modifications made to `config.json`.
+/// Reinicia o túnel para aplicar alterações no `config.json`.
 pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     singbox::stop_tunnel();
     singbox::reset_oversized_log(app_dir);
     start_tunnel(app_dir, on_progress)
 }
 
-/// Headless entry point used by autostart services/tasks.
-/// Waits for network connectivity before bringing up the configured tunnel.
+/// Inicia o túnel sem interface gráfica para o autostart.
 pub fn run_headless() -> Result<()> {
     if !platform::is_elevated() {
         bail!("--tunnel-only must be run elevated (this is what the autostart entry does)");
@@ -105,7 +95,7 @@ pub fn run_headless() -> Result<()> {
         );
     }
 
-    // Prevent concurrent instances to avoid WireGuard session bouncing.
+    // Evita duas instâncias disputando a mesma sessão WireGuard.
     if singbox::is_tunnel_running() {
         return Ok(());
     }
@@ -118,8 +108,7 @@ pub fn run_headless() -> Result<()> {
     refresh_interface_binding(&app_dir)?;
     singbox::reset_oversized_log(&app_dir);
 
-    // Supervised start: network links flapping at logon can result in a dead
-    // endpoint. We retry the start process if early logs indicate a connection failure.
+    // Tenta novamente se a rede oscilar durante o login.
     for _attempt in 0..4 {
         let log_before = std::fs::metadata(singbox::log_path(&app_dir))
             .map(|m| m.len())
@@ -138,7 +127,7 @@ pub fn run_headless() -> Result<()> {
             continue;
         }
 
-        // Tunnel is healthy. Start the background monitor and transfer supervision.
+        // O túnel está saudável; inicia o monitor em segundo plano.
         spawn_health_monitor(app_dir.clone());
         let _ = child.wait();
         break;
@@ -156,13 +145,10 @@ fn log_shows_dead_endpoint(app_dir: &Path, offset: u64) -> bool {
         || appended.contains("network: missing default interface")
 }
 
-/// The interval between background health checks.
+/// Intervalo entre verificações de saúde.
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
-/// Spawns a background watchdog thread that periodically verifies tunnel health.
-/// Since sing-box does not retry failed WireGuard handshakes after initialization,
-/// this ensures the tunnel recovers from connection drops or system sleep cycles.
-/// Safe to call unconditionally; it remains idle until a configuration exists.
+/// Inicia o monitor que recupera o túnel após quedas ou suspensão do sistema.
 pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
     std::thread::spawn(move || {
         loop {
@@ -183,7 +169,6 @@ pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
                 &format!("health check failed (tunnel_running={running}); restarting the tunnel"),
             );
 
-            let _ = refresh_interface_binding(&app_dir);
             let _ = restart_tunnel(&app_dir, |msg| log_health(&app_dir, msg));
         }
     });

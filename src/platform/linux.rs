@@ -1,8 +1,4 @@
-//! Linux-specific platform layer.
-//!
-//! Handles privilege elevation via `pkexec` (or terminal `sudo` fallback),
-//! systemd service registration for autostart, and default-route network
-//! interface detection using `ip route`.
+//! Implementação específica do Linux: elevação, systemd e rotas.
 
 use anyhow::{Context, Result, bail};
 use std::io::Write;
@@ -10,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// Checks if the current process is running with root privileges.
+/// Verifica se o processo está sendo executado como root.
 pub fn is_elevated() -> bool {
-    // SAFETY: geteuid() is always safe to call, it just reads process state.
+    // geteuid apenas consulta o estado do processo.
     unsafe { libc_geteuid() == 0 }
 }
 
@@ -21,8 +17,7 @@ unsafe extern "C" {
     fn libc_geteuid() -> u32;
 }
 
-/// Environment variables required to ensure graphical prompts (like pkexec)
-/// can reach the correct display server (X11/Wayland).
+/// Variáveis necessárias para exibir prompts no X11 ou Wayland.
 const DISPLAY_ENV_VARS: &[&str] = &["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"];
 
 fn preserved_display_env() -> Vec<(String, String)> {
@@ -32,7 +27,7 @@ fn preserved_display_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Known polkit authentication agents across various desktop environments.
+/// Agentes Polkit conhecidos em diferentes ambientes gráficos.
 const KNOWN_POLKIT_AGENTS: &[&str] = &[
     "polkit-gnome-authentication-agent-1",
     "polkit-kde-authentication-agent-1",
@@ -48,7 +43,7 @@ const KNOWN_POLKIT_AGENTS: &[&str] = &[
     "mate-polkit",
 ];
 
-/// Returns the running polkit agent's process name, if any.
+/// Retorna o nome do agente Polkit em execução, se houver.
 pub fn detect_polkit_agent() -> Option<String> {
     let mut sys = sysinfo::System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
@@ -61,8 +56,7 @@ pub fn detect_polkit_agent() -> Option<String> {
     })
 }
 
-/// Provides a distro-appropriate install command for a polkit agent
-/// to assist the user if one is missing.
+/// Retorna um comando de instalação adequado quando falta um agente Polkit.
 pub fn polkit_install_hint() -> Option<&'static str> {
     if which("pacman") {
         Some("sudo pacman -S --needed polkit-gnome")
@@ -77,7 +71,7 @@ pub fn polkit_install_hint() -> Option<&'static str> {
     }
 }
 
-/// Relaunches the application with root privileges.
+/// Reinicia o aplicativo com privilégios de root.
 pub fn relaunch_elevated() -> Result<()> {
     let exe = std::env::current_exe().context("could not find my own executable path")?;
     let display_env = preserved_display_env();
@@ -98,8 +92,7 @@ pub fn relaunch_elevated() -> Result<()> {
     fallback_to_terminal_sudo(&exe, &display_env)
 }
 
-/// Spawns `pkexec` and monitors its exit status for a 5-second grace window.
-/// If it exits immediately, authentication likely failed or was cancelled.
+/// Inicia o `pkexec` e verifica se a autenticação foi concluída.
 fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
     let mut cmd = Command::new("pkexec");
     if !display_env.is_empty() {
@@ -123,14 +116,14 @@ fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
             );
         }
         if std::time::Instant::now() >= deadline {
-            // Still running past the grace window: pkexec handed off successfully.
+            // Se continua ativo, o pkexec provavelmente entregou o processo ao root.
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(200));
     }
 }
 
-/// Fallback mechanism to request root privileges via a terminal `sudo` prompt.
+/// Alternativa que solicita root por meio de um terminal e do `sudo`.
 fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
     let env_prefix: String = display_env
         .iter()
@@ -163,7 +156,7 @@ fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Re
     }
 }
 
-/// Logs elevation failures to stderr, a local log file, and desktop notifications.
+/// Registra falhas de elevação no console, em arquivo e nas notificações.
 fn log_elevation_failure(msg: &str) {
     eprintln!("[diver-down] elevation: {msg}");
 
@@ -198,11 +191,10 @@ fn which(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Detects the active network interface carrying the default route,
-/// explicitly skipping virtual VPN interfaces (`tun`, `wg`).
+/// Encontra a interface da rota padrão sem filtrar nomes de adaptadores.
 pub fn default_interface() -> Option<String> {
     let output = Command::new("ip")
-        .args(["-o", "route", "get", "1.1.1.1"])
+        .args(["-o", "route", "show", "default"])
         .output()
         .ok()?;
 
@@ -216,7 +208,7 @@ pub fn default_interface() -> Option<String> {
     while let Some(tok) = parts.next() {
         if tok == "dev" {
             let dev = parts.next().unwrap_or("");
-            if !dev.is_empty() && !dev.starts_with("tun") && !dev.starts_with("wg") {
+            if !dev.is_empty() {
                 return Some(dev.to_string());
             }
         }
@@ -230,7 +222,7 @@ fn systemd_unit_path() -> PathBuf {
     PathBuf::from("/etc/systemd/system").join(SERVICE_NAME)
 }
 
-/// Registers or removes a systemd service to automatically start the tunnel at boot.
+/// Registra ou remove o serviço systemd do autostart.
 pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     if !is_elevated() {
         bail!("autostart registration needs root; this should only be called after elevation");
@@ -293,19 +285,18 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Shell script generated to wait for real network connectivity before dialing the VPN.
+/// Gera um script que aguarda a rede antes de iniciar o túnel.
 fn launcher_script() -> &'static str {
     "#!/bin/sh\n\
-     # Generated by Diver Down. Waits for real network connectivity\n\
-     # before the service dials the VPN.\n\
+     # Gerado pelo Diver Down. Aguarda a rede antes de iniciar o túnel.
      for i in $(seq 1 60); do\n\
-     \tif timeout 2 sh -c 'echo > /dev/tcp/1.1.1.1/443' 2>/dev/null; then break; fi\n\
+     if timeout 2 getent hosts example.com >/dev/null 2>&1; then break; fi\n\
      \tsleep 3\n\
      done\n\
      exec \"$0\" --tunnel-only\n"
 }
 
-/// Attempts to find and launch the user's Discord installation.
+/// Tenta localizar e abrir a instalação do Discord.
 pub fn launch_discord() -> bool {
     if which("discord") {
         return Command::new("discord").spawn().is_ok();

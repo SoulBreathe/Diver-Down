@@ -29,7 +29,7 @@
 .idea/
 
 # ------------------------------------------------------------------------------
-# Ficheiros do Sistema Operacional
+# Arquivos do Sistema Operacional
 # ------------------------------------------------------------------------------
 # Linux / macOS
 .DS_Store
@@ -48,7 +48,7 @@ desktop.ini
 $RECYCLE.BIN/
 
 # ------------------------------------------------------------------------------
-# Ficheiros de Configuração e Logs Locais
+# Arquivos de Configuração e Logs Locais
 # ------------------------------------------------------------------------------
 *.log
 .env
