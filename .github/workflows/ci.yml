@@ -38,15 +38,6 @@ jobs:
             - name: Clippy
               run: cargo clippy --all-targets --locked -- -D warnings
 
-            - name: Upload binary artifact
-              uses: actions/upload-artifact@v4
-              with:
-                  name: diver-down-${{ runner.os }}
-                  path: |
-                      target/debug/diver-down
-                      target/debug/diver-down.exe
-                  if-no-files-found: ignore
-
     release:
         name: Build release binaries
         if: startsWith(github.ref, 'refs/tags/v')
