@@ -63,12 +63,6 @@ pub fn launch_discord() -> bool {
     imp_launch_discord()
 }
 
-/// Retorna o agente Polkit em execução, se houver.
-#[cfg(not(target_os = "windows"))]
-pub fn polkit_agent() -> Option<String> {
-    linux::detect_polkit_agent()
-}
-
 /// Retorna um comando adequado para instalar um agente Polkit.
 #[cfg(not(target_os = "windows"))]
 pub fn polkit_install_hint() -> Option<&'static str> {

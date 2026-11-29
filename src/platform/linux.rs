@@ -1,7 +1,7 @@
 //! Implementação específica do Linux: elevação, systemd e rotas.
 
 use anyhow::{Context, Result, bail};
-use std::io::Write;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -27,35 +27,6 @@ fn preserved_display_env() -> Vec<(String, String)> {
         .collect()
 }
 
-/// Agentes Polkit conhecidos em diferentes ambientes gráficos.
-const KNOWN_POLKIT_AGENTS: &[&str] = &[
-    "polkit-gnome-authentication-agent-1",
-    "polkit-kde-authentication-agent-1",
-    "polkit-mate-authentication-agent-1",
-    "lxqt-policykit-agent",
-    "lxpolkit",
-    "xfce-polkit",
-    "xfce4-polkit",
-    "ukui-polkit",
-    "deepin-polkit-agent",
-    "polkit-efl-authentication-agent",
-    "hyprpolkit",
-    "mate-polkit",
-];
-
-/// Retorna o nome do agente Polkit em execução, se houver.
-pub fn detect_polkit_agent() -> Option<String> {
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().find_map(|p| {
-        let name = p.name().to_string_lossy();
-        KNOWN_POLKIT_AGENTS
-            .iter()
-            .any(|known| name.eq_ignore_ascii_case(known))
-            .then(|| name.to_string())
-    })
-}
-
 /// Retorna um comando de instalação adequado quando falta um agente Polkit.
 pub fn polkit_install_hint() -> Option<&'static str> {
     if which("pacman") {
@@ -76,40 +47,33 @@ pub fn relaunch_elevated() -> Result<()> {
     let exe = std::env::current_exe().context("could not find my own executable path")?;
     let display_env = preserved_display_env();
 
-    if detect_polkit_agent().is_some() {
-        match try_pkexec(&exe, &display_env) {
-            Ok(()) => return Ok(()),
-            Err(e) => log_elevation_failure(&format!(
-                "pkexec failed ({e}); falling back to a terminal sudo prompt."
-            )),
-        }
-    } else {
-        log_elevation_failure(
-            "No polkit authentication agent is running. Skipping pkexec and falling back to a terminal sudo prompt.",
-        );
+    match try_pkexec(&exe, &display_env) {
+        Ok(true) => return Ok(()),
+        Ok(false) => log_elevation_failure(
+            "pkexec could not find a Polkit authentication agent; falling back to sudo.",
+        ),
+        Err(e) => return Err(e),
     }
 
     fallback_to_terminal_sudo(&exe, &display_env)
 }
 
 /// Inicia o `pkexec` e verifica se a autenticação foi concluída.
-fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
+fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<bool> {
     let mut cmd = Command::new("pkexec");
-    if !display_env.is_empty() {
-        cmd.arg("env");
-        for (k, v) in display_env {
-            cmd.arg(format!("{k}={v}"));
-        }
+    for (k, v) in display_env {
+        cmd.env(k, v);
     }
-    cmd.arg(exe);
-
-    let mut child = cmd.spawn().context("failed to spawn pkexec")?;
+    let mut child = cmd.arg(exe).spawn().context("failed to spawn pkexec")?;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
 
     loop {
         if let Some(status) = child.try_wait().context("waiting on pkexec")? {
             if status.success() {
-                return Ok(());
+                return Ok(true);
+            }
+            if status.code() == Some(127) {
+                return Ok(false);
             }
             bail!(
                 "pkexec exited immediately with {status} (authentication likely failed or was cancelled)"
@@ -117,7 +81,7 @@ fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
         }
         if std::time::Instant::now() >= deadline {
             // Se continua ativo, o pkexec provavelmente entregou o processo ao root.
-            return Ok(());
+            return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(200));
     }
@@ -130,9 +94,32 @@ fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Re
         .map(|(k, v)| format!("{k}='{}' ", v.replace('\'', "'\\''")))
         .collect();
 
-    let terminal = ["x-terminal-emulator", "xterm", "konsole", "gnome-terminal"]
-        .into_iter()
-        .find(|t| which(t));
+    if std::io::stdin().is_terminal() {
+        let mut cmd = Command::new("sudo");
+        for (k, v) in display_env {
+            cmd.env(k, v);
+        }
+        cmd.arg("env");
+        for (k, v) in display_env {
+            cmd.arg(format!("{k}={v}"));
+        }
+        cmd.arg(exe)
+            .spawn()
+            .context("failed to launch sudo in the current terminal")?;
+        return Ok(());
+    }
+
+    let terminal = [
+        "x-terminal-emulator",
+        "ghostty",
+        "gnome-terminal",
+        "konsole",
+        "alacritty",
+        "kitty",
+        "xterm",
+    ]
+    .into_iter()
+    .find(|t| which(t));
 
     match terminal {
         Some(term) => {
@@ -296,20 +283,38 @@ fn launcher_script() -> &'static str {
      exec \"$0\" --tunnel-only\n"
 }
 
-/// Tenta localizar e abrir a instalação do Discord.
+/// Tenta localizar e abrir uma instalação do Discord ou Equibop.
 pub fn launch_discord() -> bool {
-    if which("discord") {
-        return Command::new("discord").spawn().is_ok();
+    for executable in ["discord", "Discord", "equibop", "Equibop"] {
+        if which(executable) && Command::new(executable).spawn().is_ok() {
+            return true;
+        }
     }
-    if which("flatpak")
-        && Command::new("flatpak")
-            .args(["run", "com.discordapp.Discord"])
+
+    if which("flatpak") {
+        for app_id in ["com.discordapp.Discord", "org.equicord.equibop"] {
+            let installed = Command::new("flatpak")
+                .args(["info", app_id])
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false);
+            if installed
+                && Command::new("flatpak")
+                    .args(["run", app_id])
+                    .spawn()
+                    .is_ok()
+            {
+                return true;
+            }
+        }
+    }
+
+    if which("snap")
+        && Command::new("snap")
+            .args(["run", "discord"])
             .spawn()
             .is_ok()
     {
-        return true;
-    }
-    if which("snap") && Command::new("discord").spawn().is_ok() {
         return true;
     }
     false

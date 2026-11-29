@@ -788,26 +788,19 @@ impl eframe::App for ElevationErrorApp {
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(8.0);
-                match platform::polkit_agent() {
-                    Some(agent) => {
-                        ui.label(format!("Agente polkit detectado: {agent}"));
-                    }
-                    None => {
-                        ui.colored_label(
-                            LOG_YELLOW,
-                            "Nenhum agente de autenticação polkit em execução.",
-                        );
-                        if let Some(hint) = platform::polkit_install_hint() {
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                ui.label("Instale um com:");
-                                ui.code(hint);
-                                if ui.small_button("Copiar").clicked() {
-                                    ui.ctx().copy_text(hint.to_string());
-                                }
-                            });
+                ui.colored_label(
+                    LOG_YELLOW,
+                    "O pkexec foi tentado diretamente; se não houver agente Polkit, use sudo no terminal.",
+                );
+                if let Some(hint) = platform::polkit_install_hint() {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label("Instale um agente Polkit com:");
+                        ui.code(hint);
+                        if ui.small_button("Copiar").clicked() {
+                            ui.ctx().copy_text(hint.to_string());
                         }
-                    }
+                    });
                 }
             }
 
