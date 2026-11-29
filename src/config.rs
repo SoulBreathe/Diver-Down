@@ -108,13 +108,30 @@ impl WireGuardConf {
 /// Retorna os nomes de processo do Discord reconhecidos em cada plataforma.
 pub fn discord_process_names() -> Vec<&'static str> {
     if cfg!(target_os = "windows") {
-        vec!["Discord.exe", "Update.exe", "Equibop.exe", "Vesktop.exe"]
+        // Vencord e Equicord são mods do Discord e normalmente usam
+        // Discord.exe, mas os nomes próprios também são aceitos quando
+        // distribuídos como executáveis independentes.
+        vec![
+            "Discord.exe",
+            "Update.exe",
+            "DiscordCanary.exe",
+            "DiscordPTB.exe",
+            "DiscordDevelopment.exe",
+            "Vencord.exe",
+            "Equicord.exe",
+            "Equibop.exe",
+            "Vesktop.exe",
+        ]
     } else {
         vec![
             "Discord",
             "DiscordCanary",
             "DiscordPTB",
             "DiscordDevelopment",
+            "Vencord",
+            "vencord",
+            "Equicord",
+            "equicord",
             "equibop",
             "vesktop",
         ]

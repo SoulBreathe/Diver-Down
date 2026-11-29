@@ -13,7 +13,7 @@ const LOG_RED: egui::Color32 = egui::Color32::from_rgb(210, 60, 60);
 const LOG_GRAY: egui::Color32 = egui::Color32::from_rgb(120, 120, 125);
 const SURFACE: egui::Color32 = egui::Color32::from_rgb(29, 29, 42);
 const SURFACE_LIGHT: egui::Color32 = egui::Color32::from_rgb(37, 37, 53);
-const NAV: egui::Color32 = egui::Color32::from_rgb(24, 24, 35);
+
 const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(170, 170, 185);
 
 enum Msg {
@@ -414,25 +414,6 @@ impl eframe::App for App {
                 .request_repaint_after(std::time::Duration::from_secs(2));
         }
 
-        egui::Panel::left("navigation")
-            .resizable(false)
-            .default_size(72.0)
-            .frame(egui::Frame::NONE.fill(NAV))
-            .show(ui, |ui| {
-                ui.add_space(18.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(egui::RichText::new("◆").color(BRAND_PINK).size(24.0));
-                    ui.add_space(26.0);
-                    ui.colored_label(BRAND_PINK, "⌂");
-                    ui.add_space(22.0);
-                    ui.colored_label(TEXT_MUTED, "⇄");
-                    ui.add_space(22.0);
-                    ui.colored_label(TEXT_MUTED, "⚙");
-                    ui.add_space(22.0);
-                    ui.colored_label(TEXT_MUTED, "?");
-                });
-            });
-
         egui::Panel::top("header")
             .frame(egui::Frame::NONE.fill(SURFACE))
             .show(ui, |ui| {
@@ -474,29 +455,7 @@ impl eframe::App for App {
                             .strong());
                         ui.add_space(4.0);
                         ui.label(egui::RichText::new(self.status_text.as_str()).color(TEXT_MUTED));
-                        ui.add_space(18.0);
 
-                        let toggle_text = if tunnel_running { "●  Túnel ativo" } else { "○  Ligar túnel" };
-                        let toggle = egui::Button::new(
-                            egui::RichText::new(toggle_text).size(16.0).strong(),
-                        )
-                        .fill(if tunnel_running { LOG_GREEN } else { BRAND_PINK })
-                        .min_size(egui::vec2(190.0, 42.0));
-                        if ui
-                            .add_enabled(!self.installing, toggle)
-                            .clicked()
-                        {
-                            if tunnel_running {
-                                tunnel::stop_tunnel();
-                                self.status_text = "Túnel desligado".into();
-                                self.status_color = LOG_YELLOW;
-                                self.open_enabled = false;
-                            } else if singbox::config_path(&self.app_dir).is_file() {
-                                self.status_text = "Iniciando o túnel...".into();
-                                self.status_color = LOG_YELLOW;
-                                self.spawn_start_only();
-                            }
-                        }
                     });
                 });
 
@@ -590,13 +549,16 @@ impl eframe::App for App {
             });
 
             ui.add_space(8.0);
-            ui.horizontal(|ui| {
+            ui.add_space(8.0);
+            ui.horizontal_wrapped(|ui| {
                 let tunnel_running = singbox::is_tunnel_running();
                 let tunnel_installed = singbox::config_path(&self.app_dir).is_file();
+                let button_width = 150.0;
+
                 if ui
                     .add_enabled(
                         !self.installing && tunnel_installed && !tunnel_running,
-                        egui::Button::new("Ligar túnel"),
+                        egui::Button::new("Ligar túnel").min_size(egui::vec2(button_width, 32.0)),
                     )
                     .clicked()
                 {
@@ -607,7 +569,7 @@ impl eframe::App for App {
                 if ui
                     .add_enabled(
                         !self.installing && tunnel_running,
-                        egui::Button::new("Desligar túnel"),
+                        egui::Button::new("Desligar túnel").min_size(egui::vec2(button_width, 32.0)),
                     )
                     .on_hover_text("Interrompe o WireGuard e não permite que o monitor o reinicie")
                     .clicked()
@@ -618,7 +580,11 @@ impl eframe::App for App {
                     self.open_enabled = false;
                 }
                 if ui
-                    .add_enabled(!self.installing, egui::Button::new("Sair e desligar túnel"))
+                    .add_enabled(
+                        !self.installing,
+                        egui::Button::new("Sair e desligar túnel")
+                            .min_size(egui::vec2(190.0, 32.0)),
+                    )
                     .on_hover_text("Fecha o aplicativo e encerra o processo sing-box")
                     .clicked()
                 {
@@ -633,10 +599,7 @@ impl eframe::App for App {
             ui.add_space(10.0);
             ui.add_enabled_ui(self.open_enabled && !self.installing, |ui| {
                 if ui
-                    .add_sized(
-                        egui::vec2(ui.available_width(), 32.0),
-                        egui::Button::new("Abrir Discord"),
-                    )
+                    .add_sized(egui::vec2(180.0, 32.0), egui::Button::new("Abrir Discord"))
                     .clicked()
                 {
                     platform::launch_discord();

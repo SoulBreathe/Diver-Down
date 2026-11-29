@@ -1,6 +1,7 @@
 //! Implementação específica do Windows: elevação, autostart e rotas.
 
 use anyhow::{Context, Result, bail};
+use std::os::windows::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -65,28 +66,16 @@ pub fn relaunch_elevated() -> Result<()> {
     Ok(())
 }
 
-/// Encontra a interface da rota IPv4 padrão sem depender do nome do adaptador.
+/// Encontra a interface da rota IPv4 padrão sem abrir o PowerShell.
+///
+/// Esta função é chamada periodicamente pela GUI e pelo monitor do túnel.
+/// Usar PowerShell aqui fazia uma janela aparecer repetidamente ao mover o
+/// mouse ou atualizar a interface.
 pub fn default_interface() -> Option<String> {
-    let script = concat!(
-        "$route = Get-NetRoute -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' ",
-        "| Sort-Object RouteMetric, InterfaceMetric | Select-Object -First 1; ",
-        "if ($route) { ",
-        "(Get-NetAdapter -InterfaceIndex $route.InterfaceIndex).InterfaceAlias ",
-        "}"
-    );
-    if let Ok(output) = Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .output()
-        && output.status.success()
-    {
-        let interface_name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !interface_name.is_empty() {
-            return Some(interface_name);
-        }
-    }
-
-    // Fallback para ambientes em que os cmdlets de rede do PowerShell não estão disponíveis.
-    let route_out = Command::new("route").args(["print", "-4"]).output().ok()?;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let mut route_command = Command::new("route");
+    route_command.creation_flags(CREATE_NO_WINDOW);
+    let route_out = route_command.args(["print", "-4"]).output().ok()?;
     let route_text = String::from_utf8_lossy(&route_out.stdout);
     let local_ip = route_text
         .lines()
@@ -101,7 +90,9 @@ pub fn default_interface() -> Option<String> {
         .min_by_key(|(metric, _)| *metric)?
         .1;
 
-    let addr_out = Command::new("netsh")
+    let mut netsh_command = Command::new("netsh");
+    netsh_command.creation_flags(CREATE_NO_WINDOW);
+    let addr_out = netsh_command
         .args(["interface", "ipv4", "show", "addresses"])
         .output()
         .ok()?;
