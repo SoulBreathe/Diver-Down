@@ -309,13 +309,9 @@ pub fn launch_discord() -> bool {
         }
     }
 
-    if which("snap")
+    which("snap")
         && Command::new("snap")
             .args(["run", "discord"])
             .spawn()
             .is_ok()
-    {
-        return true;
-    }
-    false
 }
