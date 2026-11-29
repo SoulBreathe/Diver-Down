@@ -427,7 +427,7 @@ impl eframe::App for App {
             ui.add_space(8.0);
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("\\u{25CF}").color(self.status_color).size(18.0));
+                    ui.label(egui::RichText::new("●").color(self.status_color).size(18.0));
                     ui.vertical(|ui| {
                         ui.label(egui::RichText::new(self.status_text.as_str()).strong());
                         ui.label(

@@ -1,5 +1,7 @@
 //! Diver Down: túnel WireGuard exclusivo para o Discord.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod config;
 mod platform;
 mod profiles;

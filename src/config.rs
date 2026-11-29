@@ -30,6 +30,18 @@ fn field<'a>(content: &'a str, key: &str) -> Option<&'a str> {
     None
 }
 
+fn normalize_address(address: &str) -> Result<String> {
+    if address.contains('/') {
+        return Ok(address.to_string());
+    }
+
+    let ip: std::net::IpAddr = address
+        .parse()
+        .with_context(|| format!("invalid WireGuard address '{address}'"))?;
+    let prefix = if ip.is_ipv4() { 32 } else { 128 };
+    Ok(format!("{address}/{prefix}"))
+}
+
 impl WireGuardConf {
     pub fn parse(content: &str) -> Result<Self> {
         let private_key = field(content, "PrivateKey")
@@ -55,19 +67,14 @@ impl WireGuardConf {
             .map(str::to_string);
         let endpoint = field(content, "Endpoint").context("missing Endpoint in .conf")?;
 
-        let parts: Vec<&str> = address_raw
+        let parts: Vec<String> = address_raw
             .split(',')
-            .map(|s| s.trim())
+            .map(str::trim)
             .filter(|s| !s.is_empty())
-            .collect();
-        let address_v4 = parts
-            .iter()
-            .find(|p| !p.contains(':'))
-            .map(|s| s.to_string());
-        let address_v6 = parts
-            .iter()
-            .find(|p| p.contains(':'))
-            .map(|s| s.to_string());
+            .map(normalize_address)
+            .collect::<Result<Vec<_>>>()?;
+        let address_v4 = parts.iter().find(|p| !p.contains(':')).cloned();
+        let address_v6 = parts.iter().find(|p| p.contains(':')).cloned();
 
         if address_v4.is_none() && address_v6.is_none() {
             bail!("Address field in .conf had no usable IPv4 or IPv6 entry");
@@ -134,11 +141,13 @@ pub fn build_singbox_config(
                 "detour": "vpn",
             })
         })
-        .unwrap_or_else(|| json!({
-            "type": "local",
-            "tag": "dns-vpn",
-            "detour": "direct",
-        }));
+        .unwrap_or_else(|| {
+            json!({
+                "type": "local",
+                "tag": "dns-vpn",
+                "detour": "direct",
+            })
+        });
     let mut tun_addresses = vec!["172.19.0.1/30".to_string()];
     let mut tun_route_addresses = vec!["0.0.0.0/0".to_string()];
 
@@ -153,13 +162,11 @@ pub fn build_singbox_config(
         tun_route_addresses.push("::/0".to_string());
     }
 
-
     let dns_strategy = if conf.address_v6.is_some() {
         "prefer_ipv4"
     } else {
         "ipv4_only"
     };
-
 
     let mut route_exclude_address: Vec<String> = Vec::new();
     if conf.endpoint_host.parse::<std::net::Ipv4Addr>().is_ok() {
@@ -167,7 +174,6 @@ pub fn build_singbox_config(
     }
 
     let discord_processes = discord_process_names();
-
 
     let mut direct_outbound = json!({
         "type": "direct",
@@ -297,6 +303,15 @@ AllowedIPs = 0.0.0.0/0, ::/0
     }
 
     #[test]
+    fn adds_prefix_to_kaspersky_address_without_cidr() {
+        let conf = WireGuardConf::parse(
+            &SAMPLE_V4.replace("Address = 10.2.0.2/32", "Address = 172.21.190.93"),
+        )
+        .unwrap();
+        assert_eq!(conf.address_v4.as_deref(), Some("172.21.190.93/32"));
+    }
+
+    #[test]
     fn parses_kaspersky_preshared_key_and_ipv6_endpoint() {
         let conf = WireGuardConf::parse(
             &SAMPLE_V4
@@ -307,7 +322,10 @@ AllowedIPs = 0.0.0.0/0, ::/0
         assert_eq!(conf.endpoint_host, "2001:db8::10");
         assert!(conf.pre_shared_key.is_some());
         let cfg = build_singbox_config(&conf, None).unwrap();
-        assert_eq!(cfg["endpoints"][0]["peers"][0]["pre_shared_key"], conf.pre_shared_key.as_deref().unwrap());
+        assert_eq!(
+            cfg["endpoints"][0]["peers"][0]["pre_shared_key"],
+            conf.pre_shared_key.as_deref().unwrap()
+        );
     }
 
     #[test]

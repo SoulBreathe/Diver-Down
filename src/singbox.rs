@@ -197,7 +197,6 @@ fn extract_tar_gz(archive: &Path, dest: &Path) -> Result<()> {
     Ok(())
 }
 
-
 fn flate2_decoder(file: std::fs::File) -> Result<flate2::read::GzDecoder<std::fs::File>> {
     Ok(flate2::read::GzDecoder::new(file))
 }
@@ -285,9 +284,18 @@ pub fn validate_config(app_dir: &Path) -> Result<()> {
     }
 
     let details = String::from_utf8_lossy(&output.stderr);
-    let details = details.trim();
+    // O sing-box colore o stderr mesmo quando é executado sem terminal.
+    // Remover ANSI evita exibir sequências como \u{1b}[31m na interface.
+    let details = details
+        .replace("\u{1b}[31m", "")
+        .replace("\u{1b}[0m", "")
+        .trim()
+        .to_string();
     if details.is_empty() {
-        bail!("sing-box rejected config.json with status {}", output.status);
+        bail!(
+            "sing-box rejected config.json with status {}",
+            output.status
+        );
     }
     bail!("sing-box rejected config.json: {details}");
 }
