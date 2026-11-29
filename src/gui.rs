@@ -11,6 +11,10 @@ const LOG_GREEN: egui::Color32 = egui::Color32::from_rgb(43, 168, 110);
 const LOG_YELLOW: egui::Color32 = egui::Color32::from_rgb(200, 140, 20);
 const LOG_RED: egui::Color32 = egui::Color32::from_rgb(210, 60, 60);
 const LOG_GRAY: egui::Color32 = egui::Color32::from_rgb(120, 120, 125);
+const SURFACE: egui::Color32 = egui::Color32::from_rgb(29, 29, 42);
+const SURFACE_LIGHT: egui::Color32 = egui::Color32::from_rgb(37, 37, 53);
+const NAV: egui::Color32 = egui::Color32::from_rgb(24, 24, 35);
+const TEXT_MUTED: egui::Color32 = egui::Color32::from_rgb(170, 170, 185);
 
 enum Msg {
     Progress(String),
@@ -410,49 +414,108 @@ impl eframe::App for App {
                 .request_repaint_after(std::time::Duration::from_secs(2));
         }
 
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.heading(egui::RichText::new("Diver Down").color(BRAND_PINK).strong());
-            });
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Roteamento seguro somente para o Discord").weak());
-            });
-            ui.add_space(8.0);
-        });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.add_space(8.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("●").color(self.status_color).size(18.0));
-                    ui.vertical(|ui| {
-                        ui.label(egui::RichText::new(self.status_text.as_str()).strong());
-                        ui.label(
-                            egui::RichText::new(if self.installing {
-                                "Processando a configuração..."
-                            } else if self.open_enabled {
-                                "O Discord está pronto para usar o túnel"
-                            } else {
-                                "Importe um arquivo WireGuard para começar"
-                            })
-                            .weak(),
-                        );
-                    });
+        egui::Panel::left("navigation")
+            .resizable(false)
+            .default_size(72.0)
+            .frame(egui::Frame::NONE.fill(NAV))
+            .show(ui, |ui| {
+                ui.add_space(18.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(egui::RichText::new("◆").color(BRAND_PINK).size(24.0));
+                    ui.add_space(26.0);
+                    ui.colored_label(BRAND_PINK, "⌂");
+                    ui.add_space(22.0);
+                    ui.colored_label(TEXT_MUTED, "⇄");
+                    ui.add_space(22.0);
+                    ui.colored_label(TEXT_MUTED, "⚙");
+                    ui.add_space(22.0);
+                    ui.colored_label(TEXT_MUTED, "?");
                 });
             });
 
-            ui.add_space(10.0);
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    "Você pode fechar esta janela — o túnel continuará em execução em segundo plano.\n\n\
-                     Todo o tráfego do Discord (incluindo voz, vídeo e compartilhamento de tela) será encaminhado \
-                     pela sua VPN usando um adaptador virtual, enquanto o restante do PC mantém a conexão normal.",
-                );
+        egui::Panel::top("header")
+            .frame(egui::Frame::NONE.fill(SURFACE))
+            .show(ui, |ui| {
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.heading(egui::RichText::new("Diver Down").color(BRAND_PINK).strong());
+                        ui.label(
+                            egui::RichText::new("Roteamento seguro somente para o Discord")
+                                .color(TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("×").on_hover_text("Fechar").clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                });
+                ui.add_space(10.0);
             });
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(14, 14, 22)))
+            .show(ui, |ui| {
+            ui.add_space(22.0);
+            let tunnel_running = singbox::is_tunnel_running();
+            egui::Frame::NONE
+                .fill(SURFACE)
+                .corner_radius(egui::CornerRadius::same(14))
+                .inner_margin(egui::Margin::same(22))
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new("STATUS DO TÚNEL").color(TEXT_MUTED).small());
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(if tunnel_running { "Conectado" } else { "Desconectado" })
+                            .color(if tunnel_running { LOG_GREEN } else { self.status_color })
+                            .size(26.0)
+                            .strong());
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(self.status_text.as_str()).color(TEXT_MUTED));
+                        ui.add_space(18.0);
+
+                        let toggle_text = if tunnel_running { "●  Túnel ativo" } else { "○  Ligar túnel" };
+                        let toggle = egui::Button::new(
+                            egui::RichText::new(toggle_text).size(16.0).strong(),
+                        )
+                        .fill(if tunnel_running { LOG_GREEN } else { BRAND_PINK })
+                        .min_size(egui::vec2(190.0, 42.0));
+                        if ui
+                            .add_enabled(!self.installing, toggle)
+                            .clicked()
+                        {
+                            if tunnel_running {
+                                tunnel::stop_tunnel();
+                                self.status_text = "Túnel desligado".into();
+                                self.status_color = LOG_YELLOW;
+                                self.open_enabled = false;
+                            } else if singbox::config_path(&self.app_dir).is_file() {
+                                self.status_text = "Iniciando o túnel...".into();
+                                self.status_color = LOG_YELLOW;
+                                self.spawn_start_only();
+                            }
+                        }
+                    });
+                });
+
+            ui.add_space(12.0);
+            egui::Frame::NONE
+                .fill(SURFACE_LIGHT)
+                .corner_radius(egui::CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(14))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("◈").color(BRAND_PINK).size(20.0));
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Discord em túnel dividido").strong());
+                            ui.label(egui::RichText::new(
+                                "Somente o tráfego do Discord passa pela VPN; o restante da conexão permanece normal.",
+                            ).color(TEXT_MUTED));
+                        });
+                    });
+                });
 
             ui.add_space(12.0);
             ui.heading(egui::RichText::new("Configuração").size(17.0));
@@ -722,8 +785,8 @@ pub fn run() -> anyhow::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([460.0, 560.0])
-            .with_min_inner_size([420.0, 420.0]),
+            .with_inner_size([860.0, 680.0])
+            .with_min_inner_size([720.0, 560.0]),
         ..Default::default()
     };
 
