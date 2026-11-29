@@ -268,7 +268,30 @@ pub fn reset_oversized_log(app_dir: &Path) {
     }
 }
 
-/// Inicia o sing-box sem abrir uma janela de console no Windows.
+/// Valida o arquivo antes de iniciar o processo, devolvendo o erro real do sing-box.
+/// Isso evita que a interface mostre apenas uma falha genérica quando o schema
+/// ou algum campo da configuração exportada não é aceito.
+pub fn validate_config(app_dir: &Path) -> Result<()> {
+    let exe = singbox_path(app_dir);
+    let output = std::process::Command::new(&exe)
+        .arg("check")
+        .arg("-c")
+        .arg("config.json")
+        .current_dir(app_dir)
+        .output()
+        .with_context(|| format!("failed to validate {}", exe.display()))?;
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let details = String::from_utf8_lossy(&output.stderr);
+    let details = details.trim();
+    if details.is_empty() {
+        bail!("sing-box rejected config.json with status {}", output.status);
+    }
+    bail!("sing-box rejected config.json: {details}");
+}
+
 pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
     let exe = singbox_path(app_dir);
     let mut cmd = std::process::Command::new(&exe);

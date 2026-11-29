@@ -3,7 +3,10 @@
 use crate::{platform, singbox};
 use anyhow::{Result, bail};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+static TUNNEL_ENABLED: AtomicBool = AtomicBool::new(true);
 
 /// Resultado de uma tentativa de inicialização do túnel.
 pub enum StartOutcome {
@@ -34,6 +37,7 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
 
 /// Inicia o túnel, aguarda o TUN e verifica a conectividade do sistema.
 pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
+    TUNNEL_ENABLED.store(true, Ordering::Relaxed);
     if singbox::is_tunnel_running() {
         return Ok(StartOutcome::AlreadyRunning);
     }
@@ -81,8 +85,15 @@ pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<Star
     start_tunnel(app_dir, on_progress)
 }
 
+/// Desliga o túnel por solicitação do usuário e impede que o monitor o reinicie.
+pub fn stop_tunnel() {
+    TUNNEL_ENABLED.store(false, Ordering::Relaxed);
+    singbox::stop_tunnel();
+}
+
 /// Inicia o túnel sem interface gráfica para o autostart.
 pub fn run_headless() -> Result<()> {
+    TUNNEL_ENABLED.store(true, Ordering::Relaxed);
     if !platform::is_elevated() {
         bail!("--tunnel-only must be run elevated (this is what the autostart entry does)");
     }
@@ -155,6 +166,10 @@ pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
             std::thread::sleep(HEALTH_CHECK_INTERVAL);
 
             if !singbox::config_path(&app_dir).is_file() {
+                continue;
+            }
+
+            if !TUNNEL_ENABLED.load(Ordering::Relaxed) {
                 continue;
             }
 

@@ -139,6 +139,14 @@ impl App {
     }
 }
 
+impl Drop for App {
+    fn drop(&mut self) {
+        // Fechar a janela não pode deixar o sing-box ou o adaptador TUN
+        // sobrevivendo em segundo plano.
+        tunnel::stop_tunnel();
+    }
+}
+
 fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
     let send_progress = |s: &str| {
         let _ = tx.send(Msg::Progress(s.to_string()));
@@ -241,6 +249,14 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         return;
     }
     send_progress("Arquivo de configuração criado.");
+    if let Err(e) = singbox::validate_config(&app_dir) {
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: format!("O sing-box rejeitou a configuração: {e}"),
+            color_is_green: false,
+        });
+        return;
+    }
 
     let outcome = tunnel::restart_tunnel(&app_dir, send_progress);
     let tunnel_ok = matches!(
@@ -335,6 +351,15 @@ fn run_switch_profile(app_dir: PathBuf, name: String, autostart: bool, tx: Sende
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("Não foi possível escrever o config.json: {e}"),
+            color_is_green: false,
+        });
+        return;
+    }
+
+    if let Err(e) = singbox::validate_config(&app_dir) {
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: format!("O sing-box rejeitou a configuração: {e}"),
             color_is_green: false,
         });
         return;
@@ -498,6 +523,44 @@ impl eframe::App for App {
                             });
                         }
                     });
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let tunnel_running = singbox::is_tunnel_running();
+                let tunnel_installed = singbox::config_path(&self.app_dir).is_file();
+                if ui
+                    .add_enabled(
+                        !self.installing && tunnel_installed && !tunnel_running,
+                        egui::Button::new("Ligar túnel"),
+                    )
+                    .clicked()
+                {
+                    self.status_text = "Iniciando o túnel...".to_string();
+                    self.status_color = LOG_YELLOW;
+                    self.spawn_start_only();
+                }
+                if ui
+                    .add_enabled(
+                        !self.installing && tunnel_running,
+                        egui::Button::new("Desligar túnel"),
+                    )
+                    .on_hover_text("Interrompe o WireGuard e não permite que o monitor o reinicie")
+                    .clicked()
+                {
+                    tunnel::stop_tunnel();
+                    self.status_text = "Túnel desligado".to_string();
+                    self.status_color = LOG_YELLOW;
+                    self.open_enabled = false;
+                }
+                if ui
+                    .add_enabled(!self.installing, egui::Button::new("Sair e desligar túnel"))
+                    .on_hover_text("Fecha o aplicativo e encerra o processo sing-box")
+                    .clicked()
+                {
+                    tunnel::stop_tunnel();
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             });
 

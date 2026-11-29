@@ -12,6 +12,7 @@ pub struct WireGuardConf {
     pub address_v6: Option<String>,
     pub dns_servers: Vec<String>,
     pub public_key: String,
+    pub pre_shared_key: Option<String>,
     pub endpoint_host: String,
     pub endpoint_port: u16,
 }
@@ -45,6 +46,13 @@ impl WireGuardConf {
         let public_key = field(content, "PublicKey")
             .context("missing PublicKey in .conf")?
             .to_string();
+        // Alguns provedores, incluindo exportações do Kaspersky VPN, usam
+        // PresharedKey para adicionar uma chave simétrica ao handshake.
+        // Ignorar essa chave faz o túnel falhar mesmo quando as chaves
+        // pública/privada e o endpoint estão corretos.
+        let pre_shared_key = field(content, "PresharedKey")
+            .or_else(|| field(content, "PreSharedKey"))
+            .map(str::to_string);
         let endpoint = field(content, "Endpoint").context("missing Endpoint in .conf")?;
 
         let parts: Vec<&str> = address_raw
@@ -69,6 +77,13 @@ impl WireGuardConf {
             .rsplit_once(':')
             .context("Endpoint must be in host:port form")?;
         let port: u16 = port.parse().context("Endpoint port was not a number")?;
+        let host = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        if host.is_empty() {
+            bail!("Endpoint host was empty");
+        }
 
         Ok(Self {
             private_key,
@@ -76,6 +91,7 @@ impl WireGuardConf {
             address_v6,
             dns_servers,
             public_key,
+            pre_shared_key,
             endpoint_host: host.to_string(),
             endpoint_port: port,
         })
@@ -162,6 +178,19 @@ pub fn build_singbox_config(
         direct_outbound["bind_interface"] = json!(iface);
     }
 
+    let mut peer = json!({
+        "address": conf.endpoint_host,
+        "port": conf.endpoint_port,
+        "public_key": conf.public_key,
+        "allowed_ips": allowed_ips,
+        "persistent_keepalive_interval": 25,
+    });
+    // O campo é opcional no WireGuard. Não o serializamos como null porque
+    // o sing-box espera uma string quando a propriedade está presente.
+    if let Some(key) = &conf.pre_shared_key {
+        peer["pre_shared_key"] = json!(key);
+    }
+
     let wireguard_endpoint = json!({
         "type": "wireguard",
         "tag": "vpn",
@@ -171,15 +200,7 @@ pub fn build_singbox_config(
         "mtu": 1408,
         // Mantém o endpoint fora do TUN para evitar um loop de roteamento.
         "detour": "direct",
-        "peers": [
-            {
-                "address": conf.endpoint_host,
-                "port": conf.endpoint_port,
-                "public_key": conf.public_key,
-                "allowed_ips": allowed_ips,
-                "persistent_keepalive_interval": 25,
-            }
-        ],
+        "peers": [peer],
     });
 
     let route = json!({
@@ -248,6 +269,7 @@ AllowedIPs = 0.0.0.0/0, ::/0
     fn parses_v4_only_conf() {
         let conf = WireGuardConf::parse(SAMPLE_V4).unwrap();
         assert_eq!(conf.address_v4.as_deref(), Some("10.2.0.2/32"));
+        assert_eq!(conf.pre_shared_key, None);
         assert_eq!(conf.address_v6, None);
         assert_eq!(conf.dns_servers, vec!["10.2.0.1"]);
         assert_eq!(conf.endpoint_host, "185.159.157.1");
@@ -272,6 +294,20 @@ AllowedIPs = 0.0.0.0/0, ::/0
         assert_eq!(cfg["dns"]["servers"][0]["type"], "local");
         assert_eq!(cfg["dns"]["servers"][1]["type"], "local");
         assert!(cfg["outbounds"][0].get("bind_interface").is_none());
+    }
+
+    #[test]
+    fn parses_kaspersky_preshared_key_and_ipv6_endpoint() {
+        let conf = WireGuardConf::parse(
+            &SAMPLE_V4
+                .replace("Endpoint = 185.159.157.1:51820", "Endpoint = [2001:db8::10]:51820")
+                .replace("AllowedIPs = 0.0.0.0/0, ::/0", "PresharedKey = cGFkZGluZ3BhZGRpbmdwYWRkaW5ncGFkZGluZ3BhZGQ9\nAllowedIPs = 0.0.0.0/0"),
+        )
+        .unwrap();
+        assert_eq!(conf.endpoint_host, "2001:db8::10");
+        assert!(conf.pre_shared_key.is_some());
+        let cfg = build_singbox_config(&conf, None).unwrap();
+        assert_eq!(cfg["endpoints"][0]["peers"][0]["pre_shared_key"], conf.pre_shared_key.as_deref().unwrap());
     }
 
     #[test]
