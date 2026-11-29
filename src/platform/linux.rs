@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 /// Verifica se o processo está sendo executado como root.
@@ -18,7 +18,13 @@ unsafe extern "C" {
 }
 
 /// Variáveis necessárias para exibir prompts no X11 ou Wayland.
-const DISPLAY_ENV_VARS: &[&str] = &["DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY"];
+const DISPLAY_ENV_VARS: &[&str] = &[
+    "DISPLAY",
+    "XAUTHORITY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+];
 
 fn preserved_display_env() -> Vec<(String, String)> {
     DISPLAY_ENV_VARS
@@ -44,10 +50,15 @@ pub fn polkit_install_hint() -> Option<&'static str> {
 
 /// Reinicia o aplicativo com privilégios de root.
 pub fn relaunch_elevated() -> Result<()> {
+    super::log_event(
+        "linux.elevation.pkexec",
+        "calling pkexec env with graphical session variables",
+    );
     let exe = std::env::current_exe().context("could not find my own executable path")?;
     let display_env = preserved_display_env();
+    let remaining_args: Vec<String> = std::env::args().skip(1).collect();
 
-    match try_pkexec(&exe, &display_env) {
+    match try_pkexec(&exe, &display_env, &remaining_args) {
         Ok(true) => return Ok(()),
         Ok(false) => log_elevation_failure(
             "pkexec could not find a Polkit authentication agent; falling back to sudo.",
@@ -59,22 +70,40 @@ pub fn relaunch_elevated() -> Result<()> {
 }
 
 /// Inicia o `pkexec` e verifica se a autenticação foi concluída.
-fn try_pkexec(exe: &Path, display_env: &[(String, String)]) -> Result<bool> {
+fn try_pkexec(
+    exe: &Path,
+    display_env: &[(String, String)],
+    remaining_args: &[String],
+) -> Result<bool> {
     let mut cmd = Command::new("pkexec");
+    cmd.arg("env");
     for (k, v) in display_env {
-        cmd.env(k, v);
+        cmd.arg(format!("{k}={v}"));
     }
-    let mut child = cmd.arg(exe).spawn().context("failed to spawn pkexec")?;
+    let mut child = cmd
+        .arg(exe)
+        .args(remaining_args)
+        .spawn()
+        .context("failed to spawn pkexec")?;
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
 
     loop {
         if let Some(status) = child.try_wait().context("waiting on pkexec")? {
             if status.success() {
+                super::log_event(
+                    "linux.elevation.pkexec.ok",
+                    "pkexec child completed successfully",
+                );
                 return Ok(true);
             }
             if status.code() == Some(127) {
+                super::log_event(
+                    "linux.elevation.pkexec.no_agent",
+                    "pkexec exited with status 127",
+                );
                 return Ok(false);
             }
+            super::log_event("linux.elevation.pkexec.failed", format!("status={status}"));
             bail!(
                 "pkexec exited immediately with {status} (authentication likely failed or was cancelled)"
             );
@@ -176,6 +205,48 @@ fn which(bin: &str) -> bool {
     std::env::var_os("PATH")
         .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(bin).is_file()))
         .unwrap_or(false)
+}
+
+/// Retorna um snapshot das interfaces e regras Linux para diagnóstico.
+pub fn network_snapshot() -> String {
+    let commands = [
+        ("link", ["-details", "link", "show"]),
+        ("route", ["-details", "route", "show"]),
+        ("rule", ["-details", "rule", "show"]),
+    ];
+    let mut snapshot = String::new();
+    for (label, args) in commands {
+        match Command::new("ip").args(args).output() {
+            Ok(output) => {
+                snapshot.push_str(&format!(
+                    "{label}: {}\n",
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+                if !output.stderr.is_empty() {
+                    snapshot.push_str(&format!(
+                        "{label}_stderr: {}\n",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+            }
+            Err(error) => snapshot.push_str(&format!("{label}_error: {error}\n")),
+        }
+    }
+    snapshot
+}
+
+/// Retorna o nome fixo da interface TUN criada pelo sing-box quando ela existe.
+pub fn tun_interface() -> Option<String> {
+    let interface = "diver-down";
+    let output = Command::new("ip")
+        .args(["link", "show", "dev", interface])
+        .output()
+        .ok()?;
+    if output.status.success() {
+        Some(interface.to_string())
+    } else {
+        None
+    }
 }
 
 /// Encontra a interface da rota padrão sem filtrar nomes de adaptadores.
@@ -283,35 +354,319 @@ fn launcher_script() -> &'static str {
      exec \"$0\" --tunnel-only\n"
 }
 
-/// Tenta localizar e abrir uma instalação do Discord ou Equibop.
-pub fn launch_discord() -> bool {
-    for executable in ["discord", "Discord", "equibop", "Equibop"] {
-        if which(executable) && Command::new(executable).spawn().is_ok() {
-            return true;
+#[derive(Debug)]
+struct TargetUser {
+    uid: String,
+    username: String,
+    home: PathBuf,
+    shell: String,
+}
+
+fn target_user() -> Option<TargetUser> {
+    let identity = if is_elevated() {
+        std::env::var("PKEXEC_UID")
+            .ok()
+            .filter(|uid| uid != "0")
+            .or_else(|| std::env::var("SUDO_UID").ok().filter(|uid| uid != "0"))
+            .or_else(|| std::env::var("SUDO_USER").ok())
+    } else {
+        std::env::var("USER")
+            .ok()
+            .or_else(|| std::env::var("USERNAME").ok())
+    }?;
+
+    let record = Command::new("getent")
+        .args(["passwd", &identity])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let record = String::from_utf8_lossy(&record.stdout);
+    let fields: Vec<_> = record.trim().split(':').collect();
+    if fields.len() < 7 {
+        return None;
+    }
+    let username = fields[0].to_string();
+    let uid = fields[2].to_string();
+    let home = PathBuf::from(fields[5]);
+    if username.is_empty() || uid.is_empty() || !home.is_absolute() {
+        return None;
+    }
+    Some(TargetUser {
+        uid,
+        username,
+        home,
+        shell: if fields[6].is_empty() {
+            "/bin/sh".to_string()
+        } else {
+            fields[6].to_string()
+        },
+    })
+}
+
+fn client_candidates(client: super::Client) -> &'static [&'static str] {
+    match client {
+        super::Client::Discord => &[
+            "discord",
+            "/usr/bin/discord",
+            "/usr/share/discord/discord",
+            "/opt/discord/Discord",
+            "Discord",
+        ],
+        super::Client::Equibop => &[
+            "equibop",
+            "/usr/bin/equibop",
+            "/usr/lib/equibop/equibop",
+            "/opt/Equibop/equibop",
+            "Equibop",
+        ],
+    }
+}
+
+fn user_path(user: &TargetUser) -> String {
+    // Includes common native and locally installed locations without relying on
+    // root's PATH, which is often different after pkexec.
+    format!(
+        "{}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
+        user.home.display()
+    )
+}
+
+fn resolve_candidate(candidate: &str, user: &TargetUser) -> Option<PathBuf> {
+    let path = Path::new(candidate);
+    if path.is_absolute() {
+        return path.is_file().then(|| path.to_path_buf());
+    }
+    let path_env = std::ffi::OsString::from(user_path(user));
+    std::env::split_paths(&path_env)
+        .map(|directory| directory.join(candidate))
+        .find(|path| path.is_file())
+}
+
+fn client_log_path(client: super::Client) -> PathBuf {
+    let name = match client {
+        super::Client::Discord => "discord",
+        super::Client::Equibop => "equibop",
+    };
+    super::app_dir().join(format!("client-{name}.log"))
+}
+
+fn log_tail(path: &Path) -> String {
+    let Ok(bytes) = std::fs::read(path) else {
+        return "(log indisponível)".to_string();
+    };
+    let start = bytes.len().saturating_sub(4096);
+    String::from_utf8_lossy(&bytes[start..]).replace('\n', "\\n")
+}
+
+fn already_running(user: &TargetUser, client: super::Client) -> bool {
+    let patterns = match client {
+        super::Client::Discord => ["discord", "Discord"].as_slice(),
+        super::Client::Equibop => ["equibop", "Equibop"].as_slice(),
+    };
+    patterns.iter().any(|pattern| {
+        Command::new("pgrep")
+            .args(["-u", &user.username, "-f", pattern])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
+}
+
+/// Abre o cliente selecionado como o usuário da sessão gráfica.
+pub fn launch_client(client: super::Client) -> bool {
+    super::log_event("linux.client.begin", format!("client={client:?}"));
+    let Some(user) = target_user() else {
+        super::log_event(
+            "linux.client.user_error",
+            "could not resolve graphical session user",
+        );
+        return false;
+    };
+    if already_running(&user, client) {
+        super::log_event(
+            "linux.client.already_running",
+            format!(
+                "client={client:?} uid={} username={}",
+                user.uid, user.username
+            ),
+        );
+        return true;
+    }
+
+    for candidate in client_candidates(client) {
+        let Some(path) = resolve_candidate(candidate, &user) else {
+            super::log_event(
+                "linux.client.native_candidate",
+                format!("client={client:?} executable={candidate} available=false"),
+            );
+            continue;
+        };
+        super::log_event(
+            "linux.client.native_candidate",
+            format!("client={client:?} executable={candidate} available=true"),
+        );
+        match spawn_desktop_command(&path, &[], client, &user) {
+            Ok(child) => {
+                super::log_event(
+                    "linux.client.native_started",
+                    format!("executable={} pid={}", path.display(), child.id()),
+                );
+                return true;
+            }
+            Err(error) => super::log_event(
+                "linux.client.native_error",
+                format!("executable={} error={error}", path.display()),
+            ),
         }
     }
 
     if which("flatpak") {
-        for app_id in ["com.discordapp.Discord", "org.equicord.equibop"] {
+        let app_ids: &[&str] = match client {
+            super::Client::Discord => &["com.discordapp.Discord"],
+            super::Client::Equibop => &["org.equicord.equibop", "io.github.equicord.equibop"],
+        };
+        let flatpak = PathBuf::from("/usr/bin/flatpak");
+        for app_id in app_ids {
             let installed = Command::new("flatpak")
                 .args(["info", app_id])
                 .status()
                 .map(|status| status.success())
                 .unwrap_or(false);
-            if installed
-                && Command::new("flatpak")
-                    .args(["run", app_id])
-                    .spawn()
-                    .is_ok()
-            {
-                return true;
+            super::log_event(
+                "linux.client.flatpak_candidate",
+                format!("client={client:?} app_id={app_id} installed={installed}"),
+            );
+            if !installed {
+                continue;
+            }
+            match spawn_desktop_command(&flatpak, &["run", app_id], client, &user) {
+                Ok(child) => {
+                    super::log_event(
+                        "linux.client.flatpak_started",
+                        format!("app_id={app_id} pid={}", child.id()),
+                    );
+                    return true;
+                }
+                Err(error) => super::log_event(
+                    "linux.client.flatpak_error",
+                    format!("app_id={app_id} error={error}"),
+                ),
             }
         }
     }
 
-    which("snap")
-        && Command::new("snap")
-            .args(["run", "discord"])
-            .spawn()
-            .is_ok()
+    let snap_available = matches!(client, super::Client::Discord) && which("snap");
+    super::log_event(
+        "linux.client.snap_candidate",
+        format!("client={client:?} available={snap_available}"),
+    );
+    if snap_available {
+        let snap = PathBuf::from("/usr/bin/snap");
+        match spawn_desktop_command(&snap, &["run", "discord"], client, &user) {
+            Ok(child) => {
+                super::log_event("linux.client.snap_started", format!("pid={}", child.id()));
+                return true;
+            }
+            Err(error) => super::log_event("linux.client.snap_error", error.to_string()),
+        }
+    }
+    false
+}
+
+fn spawn_desktop_command(
+    executable: &Path,
+    args: &[&str],
+    client: super::Client,
+    user: &TargetUser,
+) -> std::io::Result<Child> {
+    super::log_event(
+        "linux.client.command_path",
+        format!(
+            "requested={} resolved={}",
+            executable.display(),
+            executable.display()
+        ),
+    );
+    let log_path = client_log_path(client);
+    if let Some(parent) = log_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+    let error_log = log.try_clone()?;
+    let runtime_dir = format!("/run/user/{}", user.uid);
+    let dbus = format!("unix:path={runtime_dir}/bus");
+    let display_env: Vec<(String, String)> = preserved_display_env()
+        .into_iter()
+        .filter(|(key, _)| key != "XDG_RUNTIME_DIR" && key != "DBUS_SESSION_BUS_ADDRESS")
+        .collect();
+    let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| {
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "wayland".to_string()
+        } else {
+            "x11".to_string()
+        }
+    });
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+
+    super::log_event(
+        "linux.client.user_switch",
+        format!(
+            "uid={} username={} gid_from_login=true home={} shell={} runtime={} env=HOME,USER,LOGNAME,SHELL,PATH,XDG_RUNTIME_DIR,DBUS_SESSION_BUS_ADDRESS,DISPLAY,WAYLAND_DISPLAY,XAUTHORITY",
+            user.uid,
+            user.username,
+            user.home.display(),
+            user.shell,
+            runtime_dir
+        ),
+    );
+
+    if !which("runuser") {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "runuser is required to launch a graphical client as the session user",
+        ));
+    }
+
+    // runuser performs the uid/gid/initgroups transition. env -i prevents
+    // pkexec's root HOME and credentials from leaking into Electron.
+    let mut command = Command::new("runuser");
+    command
+        .args(["--user", &user.username, "--", "env", "-i"])
+        .env("PATH", user_path(user))
+        .arg(format!("HOME={}", user.home.display()))
+        .arg(format!("USER={}", user.username))
+        .arg(format!("LOGNAME={}", user.username))
+        .arg(format!("SHELL={}", user.shell))
+        .arg(format!("XDG_RUNTIME_DIR={runtime_dir}"))
+        .arg(format!("DBUS_SESSION_BUS_ADDRESS={dbus}"))
+        .arg(format!("XDG_SESSION_TYPE={session_type}"))
+        .arg(format!("XDG_CURRENT_DESKTOP={desktop}"))
+        .stdout(Stdio::from(log))
+        .stderr(Stdio::from(error_log))
+        .stdin(Stdio::null());
+    for (key, value) in display_env {
+        command.arg(format!("{key}={value}"));
+    }
+    command.arg("setsid").arg("--").arg(executable).args(args);
+
+    let mut child = command.spawn()?;
+    std::thread::sleep(Duration::from_secs(2));
+    if let Some(status) = child.try_wait()? {
+        super::log_event(
+            "linux.client.exited_early",
+            format!(
+                "client={client:?} status={status} log={} tail={}",
+                log_path.display(),
+                log_tail(&log_path)
+            ),
+        );
+        return Err(std::io::Error::other(format!(
+            "cliente encerrou durante a inicialização ({status}); veja {}",
+            log_path.display()
+        )));
+    }
+    Ok(child)
 }

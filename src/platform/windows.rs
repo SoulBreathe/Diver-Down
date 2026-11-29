@@ -149,22 +149,41 @@ pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Tenta abrir o Discord pelo atualizador oficial do Windows.
-pub fn launch_discord() -> bool {
+/// Tenta abrir o cliente selecionado pelo atualizador oficial do Windows.
+pub fn launch_client(client: super::Client) -> bool {
+    super::log_event("windows.client.begin", format!("client={client:?}"));
     let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
         return false;
     };
+
+    let (directory, process) = match client {
+        super::Client::Discord => ("Discord", "Discord.exe"),
+        super::Client::Equibop => ("Equibop", "Equibop.exe"),
+    };
     let update_exe = Path::new(&local_app_data)
-        .join("Discord")
+        .join(directory)
         .join("Update.exe");
 
     if !update_exe.is_file() {
+        super::log_event(
+            "windows.client.missing",
+            format!("client={client:?} path={}", update_exe.display()),
+        );
         return false;
     }
 
-    Command::new(update_exe)
-        .arg("--processStart")
-        .arg("Discord.exe")
-        .spawn()
-        .is_ok()
+    let result = Command::new(&update_exe)
+        .args(["--processStart", process])
+        .spawn();
+    match &result {
+        Ok(child) => super::log_event(
+            "windows.client.started",
+            format!("client={client:?} pid={}", child.id()),
+        ),
+        Err(error) => super::log_event(
+            "windows.client.error",
+            format!("client={client:?} error={error}"),
+        ),
+    }
+    result.is_ok()
 }

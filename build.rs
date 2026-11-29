@@ -14,6 +14,7 @@ fn main() {
             res.set_windres_path("x86_64-w64-mingw32-windres");
         }
 
-        res.compile().expect("Falha ao compilar o ícone no executável Windows");
+        res.compile()
+            .expect("Falha ao compilar o ícone no executável Windows");
     }
 }

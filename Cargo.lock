@@ -922,6 +922,7 @@ name = "diver-down"
 version = "0.1.13"
 dependencies = [
  "anyhow",
+ "base64",
  "dirs",
  "eframe",
  "egui",

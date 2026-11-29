@@ -53,6 +53,7 @@ struct App {
     autostart: bool,
     installing: bool,
     open_enabled: bool,
+    selected_client: platform::Client,
     install_label: String,
     rx: Option<Receiver<Msg>>,
     profiles: Vec<String>,
@@ -87,6 +88,7 @@ impl App {
             autostart: true,
             installing: false,
             open_enabled: installed,
+            selected_client: platform::Client::Discord,
             install_label: if installed {
                 "Reconfigurar (selecionar outro .conf)".to_string()
             } else {
@@ -130,12 +132,16 @@ impl App {
 
     fn poll(&mut self) {
         self.update_traffic();
-        if singbox::is_tunnel_running() {
+        let running = singbox::is_tunnel_running();
+        if running {
             if self.connected_since.is_none() {
                 self.connected_since = Some(Instant::now());
             }
         } else {
             self.connected_since = None;
+            if !self.installing {
+                self.open_enabled = singbox::config_path(&self.app_dir).is_file();
+            }
         }
 
         let mut finished = None;
@@ -225,6 +231,7 @@ impl Drop for App {
 }
 
 fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
+    platform::log_event("gui.tunnel.start", format!("app_dir={}", app_dir.display()));
     let send_progress = |s: &str| {
         let _ = tx.send(Msg::Progress(s.to_string()));
     };
@@ -243,10 +250,18 @@ fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
                 color_is_green: false,
             });
         }
-        _ => {
+        Ok(tunnel::StartOutcome::FailedToStart) => {
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "O túnel falhou ao iniciar".into(),
+                status: "O túnel falhou ao iniciar; consulte sing-box.log".into(),
+                color_is_green: false,
+            });
+        }
+        Err(error) => {
+            platform::log_event("gui.tunnel.start.failed", error.to_string());
+            let _ = tx.send(Msg::Done {
+                ok: false,
+                status: format!("Não foi possível iniciar o túnel: {error}"),
                 color_is_green: false,
             });
         }
@@ -254,11 +269,19 @@ fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
 }
 
 fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender<Msg>) {
+    platform::log_event(
+        "gui.install.begin",
+        format!("config={} autostart={autostart}", conf_path.display()),
+    );
     let send_progress = |s: &str| {
         let _ = tx.send(Msg::Progress(s.to_string()));
     };
 
     if let Err(e) = singbox::ensure_singbox(&app_dir, send_progress) {
+        platform::log_event(
+            "gui.install.failed",
+            format!("stage=ensure_singbox error={e}"),
+        );
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("Falha na configuração do sing-box: {e}"),
@@ -267,6 +290,10 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         return;
     }
     if let Err(e) = singbox::ensure_wintun(&app_dir, send_progress) {
+        platform::log_event(
+            "gui.install.failed",
+            format!("stage=ensure_wintun error={e}"),
+        );
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("Falha na configuração do wintun: {e}"),
@@ -279,6 +306,7 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     let content = match std::fs::read_to_string(&conf_path) {
         Ok(c) => c,
         Err(e) => {
+            platform::log_event("gui.install.failed", format!("stage=read_conf error={e}"));
             let _ = tx.send(Msg::Done {
                 ok: false,
                 status: format!("Não foi possível ler o .conf: {e}"),
@@ -290,6 +318,7 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     let conf = match config::WireGuardConf::parse(&content) {
         Ok(c) => c,
         Err(e) => {
+            platform::log_event("gui.install.failed", format!("stage=parse_conf error={e}"));
             let _ = tx.send(Msg::Done {
                 ok: false,
                 status: format!("Não foi possível processar o .conf: {e}"),
@@ -306,6 +335,10 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
     let json_cfg = match config::build_singbox_config(&conf, iface.as_deref()) {
         Ok(c) => c,
         Err(e) => {
+            platform::log_event(
+                "gui.install.failed",
+                format!("stage=build_config error={e}"),
+            );
             let _ = tx.send(Msg::Done {
                 ok: false,
                 status: format!("Não foi possível construir a configuração: {e}"),
@@ -314,10 +347,40 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
             return;
         }
     };
-    if let Err(e) = std::fs::write(
-        singbox::config_path(&app_dir),
-        serde_json::to_string_pretty(&json_cfg).unwrap(),
-    ) {
+
+    let config_path = singbox::config_path(&app_dir);
+    if let Err(e) = std::fs::create_dir_all(&app_dir) {
+        let message = format!("stage=create_app_dir path={} error={e}", app_dir.display());
+        platform::log_event("gui.install.failed", &message);
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: format!("Não foi possível criar o diretório do app: {e}"),
+            color_is_green: false,
+        });
+        return;
+    }
+
+    let serialized = match serde_json::to_string_pretty(&json_cfg) {
+        Ok(json) => json,
+        Err(e) => {
+            platform::log_event(
+                "gui.install.failed",
+                format!("stage=serialize_config error={e}"),
+            );
+            let _ = tx.send(Msg::Done {
+                ok: false,
+                status: format!("Não foi possível serializar o config.json: {e}"),
+                color_is_green: false,
+            });
+            return;
+        }
+    };
+    if let Err(e) = std::fs::write(&config_path, serialized) {
+        let message = format!(
+            "stage=write_config path={} error={e}",
+            config_path.display()
+        );
+        platform::log_event("gui.install.failed", &message);
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("Não foi possível escrever o config.json: {e}"),
@@ -325,8 +388,35 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         });
         return;
     }
+    if !config_path.is_file() {
+        let message = format!(
+            "stage=verify_config path={} missing_after_write",
+            config_path.display()
+        );
+        platform::log_event("gui.install.failed", &message);
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: "O config.json não foi encontrado após a gravação".into(),
+            color_is_green: false,
+        });
+        return;
+    }
+    platform::log_event(
+        "gui.install.config_success",
+        format!(
+            "path={} bytes={}",
+            config_path.display(),
+            std::fs::metadata(&config_path)
+                .map(|m| m.len())
+                .unwrap_or(0)
+        ),
+    );
     send_progress("Arquivo de configuração criado.");
     if let Err(e) = singbox::validate_config(&app_dir) {
+        platform::log_event(
+            "gui.install.failed",
+            format!("stage=validate_config error={e}"),
+        );
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("O sing-box rejeitou a configuração: {e}"),
@@ -334,6 +424,10 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         });
         return;
     }
+    platform::log_event(
+        "gui.install.config_valid",
+        "config.json accepted by sing-box",
+    );
 
     let outcome = tunnel::restart_tunnel(&app_dir, send_progress);
     let tunnel_ok = matches!(
@@ -349,6 +443,10 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
 
     match outcome {
         Ok(tunnel::StartOutcome::Running) | Ok(tunnel::StartOutcome::AlreadyRunning) => {
+            platform::log_event(
+                "gui.install.success",
+                "config.json created and tunnel started",
+            );
             let _ = tx.send(Msg::Done {
                 ok: true,
                 status: "Túnel em execução".into(),
@@ -356,16 +454,32 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
             });
         }
         Ok(tunnel::StartOutcome::RolledBack) => {
+            platform::log_event(
+                "gui.install.failed",
+                "stage=start_tunnel connectivity rollback",
+            );
             let _ = tx.send(Msg::Done {
                 ok: false,
                 status: "O túnel interrompeu a conectividade — alterações revertidas".into(),
                 color_is_green: false,
             });
         }
-        _ => {
+        Ok(tunnel::StartOutcome::FailedToStart) => {
+            platform::log_event("gui.install.failed", "stage=start_tunnel process failed");
             let _ = tx.send(Msg::Done {
                 ok: false,
-                status: "O túnel falhou ao iniciar".into(),
+                status: "O túnel falhou ao iniciar; consulte sing-box.log".into(),
+                color_is_green: false,
+            });
+        }
+        Err(error) => {
+            platform::log_event(
+                "gui.install.failed",
+                format!("stage=start_tunnel error={error}"),
+            );
+            let _ = tx.send(Msg::Done {
+                ok: false,
+                status: format!("Falha ao iniciar o túnel: {error}"),
                 color_is_green: false,
             });
         }
@@ -541,17 +655,52 @@ impl App {
                             ui.label(egui::RichText::new("Roteamento seguro somente para o Discord").size(12.5).color(TEXT_MUTED));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add_enabled(self.open_enabled && !self.installing,
-                                egui::Button::new("◉  Abrir Discord").fill(DISCORD_BLURPLE)
-                                    .corner_radius(egui::CornerRadius::same(8))).clicked() {
-                                platform::launch_discord();
+                            let selected_label = match self.selected_client {
+                                platform::Client::Discord => "Discord",
+                                platform::Client::Equibop => "Equibop",
+                            };
+                            egui::ComboBox::from_id_salt("client_selector")
+                                .selected_text(selected_label)
+                                .show_ui(ui, |ui| {
+                                    ui.selectable_value(
+                                        &mut self.selected_client,
+                                        platform::Client::Discord,
+                                        "Discord",
+                                    );
+                                    ui.selectable_value(
+                                        &mut self.selected_client,
+                                        platform::Client::Equibop,
+                                        "Equibop",
+                                    );
+                                });
+                            let button_label = match self.selected_client {
+                                platform::Client::Discord => "◉  Abrir Discord",
+                                platform::Client::Equibop => "◉  Abrir Equibop",
+                            };
+                            if ui
+                                .add_enabled(
+                                    self.open_enabled && !self.installing,
+                                    egui::Button::new(button_label)
+                                        .fill(DISCORD_BLURPLE)
+                                        .corner_radius(egui::CornerRadius::same(8)),
+                                )
+                                .clicked()
+                            {
+                                let launched = platform::launch_client(self.selected_client);
+                                if launched {
+                                    self.status_text = format!("{} iniciado", button_label.trim_start_matches("◉  "));
+                                    self.status_color = LOG_GREEN;
+                                } else {
+                                    self.status_text = format!("Não foi possível abrir {}", button_label.trim_start_matches("◉  "));
+                                    self.status_color = LOG_RED;
+                                }
                             }
                         });
                     });
 
                     ui.add_space(20.0);
-                    let connected = singbox::is_tunnel_running();
-                    let status_color = if connected { LOG_GREEN } else { LOG_RED };
+                    let mut connected = singbox::is_tunnel_running();
+                    let mut status_color = if connected { LOG_GREEN } else { LOG_RED };
                     egui::Frame::NONE.fill(BG_CARD)
                         .stroke(egui::Stroke::new(1.0, status_color.linear_multiply(0.35)))
                         .corner_radius(egui::CornerRadius::same(16))
@@ -564,9 +713,12 @@ impl App {
                                 if response.clicked() && !self.installing {
                                     if connected {
                                         tunnel::stop_tunnel();
+                                        connected = false;
+                                        status_color = LOG_YELLOW;
+                                        self.connected_since = None;
                                         self.status_text = "Túnel desligado".into();
                                         self.status_color = LOG_YELLOW;
-                                        self.open_enabled = false;
+                                        self.open_enabled = singbox::config_path(&self.app_dir).is_file();
                                     } else if singbox::config_path(&self.app_dir).is_file() {
                                         self.status_text = "Iniciando o túnel...".into();
                                         self.status_color = LOG_YELLOW;
@@ -633,7 +785,7 @@ impl App {
                     ui.add_space(16.0);
                     ui.columns(3, |cols| {
                         if cols[0].add_enabled(!connected && !self.installing, egui::Button::new("●  Ligar túnel").min_size(egui::Vec2::new(cols[0].available_width(), 36.0))).clicked() { self.spawn_start_only(); }
-                        if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); self.status_text = "Túnel desligado".into(); self.open_enabled = false; }
+                        if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); self.connected_since = None; self.status_text = "Túnel desligado".into(); self.status_color = LOG_YELLOW; self.open_enabled = singbox::config_path(&self.app_dir).is_file(); }
                         if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
 
@@ -718,6 +870,7 @@ fn read_tail(path: &Path, max_bytes: usize) -> Option<String> {
 fn collect_diagnostic_text(app_dir: &Path) -> String {
     let mut out = String::new();
     for (label, path) in [
+        ("events.log", app_dir.join("events.log")),
         ("sing-box.log", singbox::log_path(app_dir)),
         ("elevation.log", app_dir.join("elevation.log")),
         ("health.log", app_dir.join("health.log")),
@@ -744,6 +897,7 @@ fn export_diagnostic_file(app_dir: &Path, text: &str) -> std::io::Result<PathBuf
 
 pub fn run() -> anyhow::Result<()> {
     let app_dir = platform::app_dir();
+    platform::log_event("gui.start", format!("app_dir={}", app_dir.display()));
     std::fs::create_dir_all(&app_dir)?;
 
     tunnel::spawn_health_monitor(app_dir.clone());

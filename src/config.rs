@@ -1,6 +1,7 @@
 //! Lê um arquivo WireGuard `.conf` e gera a configuração do sing-box.
 
 use anyhow::{Context, Result, bail};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 
 /// Campos necessários extraídos de um arquivo WireGuard.
@@ -21,13 +22,34 @@ fn field<'a>(content: &'a str, key: &str) -> Option<&'a str> {
     for line in content.lines() {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix(key) {
+            if !matches!(rest.chars().next(), Some(' ' | '\t' | '=')) {
+                continue;
+            }
             let rest = rest.trim_start();
             if let Some(value) = rest.strip_prefix('=') {
-                return Some(value.trim());
+                let value = value.trim().trim_matches(['"', '\'']).trim();
+                let value = value
+                    .split_once(" #")
+                    .map(|(value, _)| value.trim())
+                    .unwrap_or(value);
+                return Some(value);
             }
         }
     }
     None
+}
+
+fn validate_key(value: &str, field_name: &str) -> Result<String> {
+    let decoded = STANDARD
+        .decode(value)
+        .with_context(|| format!("{field_name} is not valid Base64"))?;
+    if decoded.len() != 32 {
+        bail!(
+            "{field_name} must decode to exactly 32 bytes (got {} bytes)",
+            decoded.len()
+        );
+    }
+    Ok(value.to_string())
 }
 
 fn normalize_address(address: &str) -> Result<String> {
@@ -44,9 +66,10 @@ fn normalize_address(address: &str) -> Result<String> {
 
 impl WireGuardConf {
     pub fn parse(content: &str) -> Result<Self> {
-        let private_key = field(content, "PrivateKey")
-            .context("missing PrivateKey in .conf")?
-            .to_string();
+        let private_key = validate_key(
+            field(content, "PrivateKey").context("missing PrivateKey in .conf")?,
+            "PrivateKey",
+        )?;
         let address_raw = field(content, "Address").context("missing Address in .conf")?;
         let dns_servers = field(content, "DNS")
             .unwrap_or_default()
@@ -55,16 +78,18 @@ impl WireGuardConf {
             .filter(|server| !server.is_empty())
             .map(str::to_string)
             .collect();
-        let public_key = field(content, "PublicKey")
-            .context("missing PublicKey in .conf")?
-            .to_string();
+        let public_key = validate_key(
+            field(content, "PublicKey").context("missing PublicKey in .conf")?,
+            "PublicKey",
+        )?;
         // Alguns provedores, incluindo exportações do Kaspersky VPN, usam
         // PresharedKey para adicionar uma chave simétrica ao handshake.
         // Ignorar essa chave faz o túnel falhar mesmo quando as chaves
         // pública/privada e o endpoint estão corretos.
         let pre_shared_key = field(content, "PresharedKey")
             .or_else(|| field(content, "PreSharedKey"))
-            .map(str::to_string);
+            .map(|key| validate_key(key, "PresharedKey"))
+            .transpose()?;
         let endpoint = field(content, "Endpoint").context("missing Endpoint in .conf")?;
 
         let parts: Vec<String> = address_raw
@@ -125,6 +150,8 @@ pub fn discord_process_names() -> Vec<&'static str> {
     } else {
         vec![
             "Discord",
+            "discord",
+            "/usr/share/discord/discord",
             "DiscordCanary",
             "DiscordPTB",
             "DiscordDevelopment",
@@ -133,6 +160,10 @@ pub fn discord_process_names() -> Vec<&'static str> {
             "Equicord",
             "equicord",
             "equibop",
+            "Equibop",
+            "/usr/lib/equibop/equibop",
+            "BetterDiscord",
+            "betterdiscord",
             "vesktop",
         ]
     }
@@ -236,9 +267,28 @@ pub fn build_singbox_config(
         "final": "direct",
     });
 
+    let mut tun_inbound = json!({
+        "type": "tun",
+        "tag": "tun-in",
+        "address": tun_addresses,
+        "mtu": 1400,
+        "auto_route": true,
+        "route_address": tun_route_addresses,
+        // Mantém o roteamento dividido entre Discord e o restante do sistema.
+        "strict_route": false,
+        "stack": "system",
+        "route_exclude_address": route_exclude_address,
+    });
+    if cfg!(target_os = "linux") {
+        tun_inbound["interface_name"] = json!("diver-down");
+    }
+
     let config = json!({
-        // Registra apenas avisos para evitar logs excessivamente grandes.
-        "log": { "level": "warn", "output": "sing-box.log", "timestamp": true },
+        "log": {
+            "level": if cfg!(target_os = "linux") { "trace" } else { "warn" },
+            "output": "sing-box.log",
+            "timestamp": true
+        },
         "dns": {
             "servers": [
                 { "type": "local", "tag": "dns-direct", "detour": "direct" },
@@ -251,20 +301,7 @@ pub fn build_singbox_config(
             "final": "dns-direct",
         },
         "endpoints": [wireguard_endpoint],
-        "inbounds": [
-            {
-                "type": "tun",
-                "tag": "tun-in",
-                "address": tun_addresses,
-                "mtu": 1400,
-                "auto_route": true,
-                "route_address": tun_route_addresses,
-                // Mantém o roteamento dividido entre Discord e o restante do sistema.
-                "strict_route": false,
-                "stack": "system",
-                "route_exclude_address": route_exclude_address,
-            }
-        ],
+        "inbounds": [tun_inbound],
         "outbounds": [direct_outbound],
         "route": route,
     });
@@ -278,12 +315,12 @@ mod tests {
 
     const SAMPLE_V4: &str = "\
 [Interface]
-PrivateKey = cGFkZGluZ3BhZGRpbmdwYWRkaW5ncGFkZGluZ3BhZGQ9
+PrivateKey = cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA=
 Address = 10.2.0.2/32
 DNS = 10.2.0.1
 
 [Peer]
-PublicKey = cGFkZGluZ3BhZGRpbmdwYWRkaW5ncGFkZGluZ3BhZGQ9
+PublicKey = cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA=
 Endpoint = 185.159.157.1:51820
 AllowedIPs = 0.0.0.0/0, ::/0
 ";
@@ -333,7 +370,7 @@ AllowedIPs = 0.0.0.0/0, ::/0
         let conf = WireGuardConf::parse(
             &SAMPLE_V4
                 .replace("Endpoint = 185.159.157.1:51820", "Endpoint = [2001:db8::10]:51820")
-                .replace("AllowedIPs = 0.0.0.0/0, ::/0", "PresharedKey = cGFkZGluZ3BhZGRpbmdwYWRkaW5ncGFkZGluZ3BhZGQ9\nAllowedIPs = 0.0.0.0/0"),
+                .replace("AllowedIPs = 0.0.0.0/0, ::/0", "PresharedKey = cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA=\nAllowedIPs = 0.0.0.0/0"),
         )
         .unwrap();
         assert_eq!(conf.endpoint_host, "2001:db8::10");

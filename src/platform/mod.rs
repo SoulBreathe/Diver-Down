@@ -1,13 +1,20 @@
 //! Camada de abstração multiplataforma para elevação, autostart e rede.
 
+use std::io::Write;
 use std::path::PathBuf;
 
 #[cfg(target_os = "windows")]
 mod windows;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Client {
+    Discord,
+    Equibop,
+}
+
 #[cfg(target_os = "windows")]
 use windows::{
     default_interface as imp_default_interface, is_elevated as imp_is_elevated,
-    launch_discord as imp_launch_discord, relaunch_elevated as imp_relaunch_elevated,
+    launch_client as imp_launch_client, relaunch_elevated as imp_relaunch_elevated,
     set_autostart as imp_set_autostart,
 };
 
@@ -16,7 +23,7 @@ mod linux;
 #[cfg(not(target_os = "windows"))]
 use linux::{
     default_interface as imp_default_interface, is_elevated as imp_is_elevated,
-    launch_discord as imp_launch_discord, relaunch_elevated as imp_relaunch_elevated,
+    launch_client as imp_launch_client, relaunch_elevated as imp_relaunch_elevated,
     set_autostart as imp_set_autostart,
 };
 
@@ -30,11 +37,70 @@ pub fn app_dir() -> PathBuf {
             .and_then(|p| p.parent().map(|p| p.to_path_buf()))
             .unwrap_or_else(|| PathBuf::from("."))
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(home) = elevated_user_home() {
+            return home.join(".local").join("share").join("diver-down");
+        }
+        dirs::data_local_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("diver-down")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         dirs::data_local_dir()
             .unwrap_or_else(std::env::temp_dir)
             .join("diver-down")
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn elevated_user_home() -> Option<PathBuf> {
+    if !is_elevated() {
+        return None;
+    }
+    let identity = std::env::var("PKEXEC_UID")
+        .ok()
+        .filter(|uid| uid != "0")
+        .or_else(|| std::env::var("SUDO_USER").ok())?;
+    let output = std::process::Command::new("getent")
+        .args(["passwd", &identity])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let record = String::from_utf8_lossy(&output.stdout);
+    let home = record.trim().split(':').nth(5)?;
+    (!home.is_empty()).then(|| PathBuf::from(home))
+}
+
+/// Registra um evento operacional no log compartilhado do aplicativo.
+pub fn log_event(event: &str, message: impl AsRef<str>) {
+    let message = message.as_ref().replace('\n', "\\n");
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    let user = std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .unwrap_or_else(|_| "unknown".to_string());
+    let line = format!(
+        "[{timestamp}] pid={} user={user} event={event} {message}\n",
+        std::process::id()
+    );
+    eprint!("[diver-down] {line}");
+
+    let path = app_dir().join("events.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = file.write_all(line.as_bytes());
     }
 }
 
@@ -45,7 +111,25 @@ pub fn is_elevated() -> bool {
 
 /// Reinicia o aplicativo com privilégios elevados e encerra o processo atual.
 pub fn relaunch_elevated() -> anyhow::Result<()> {
-    imp_relaunch_elevated()
+    log_event("elevation.request", "requesting elevated process");
+    let result = imp_relaunch_elevated();
+    match &result {
+        Ok(()) => log_event("elevation.started", "elevated process launched"),
+        Err(error) => log_event("elevation.error", error.to_string()),
+    }
+    result
+}
+
+/// Retorna a interface TUN do sing-box no Linux, quando disponível.
+#[cfg(target_os = "linux")]
+pub fn tun_interface() -> Option<String> {
+    linux::tun_interface()
+}
+
+/// Retorna o snapshot de rede usado pelos diagnósticos Linux.
+#[cfg(target_os = "linux")]
+pub fn network_snapshot() -> String {
+    linux::network_snapshot()
 }
 
 /// Retorna a interface que atende a rota padrão atual.
@@ -58,9 +142,15 @@ pub fn set_autostart(enable: bool, app_dir: &std::path::Path) -> anyhow::Result<
     imp_set_autostart(enable, app_dir)
 }
 
-/// Tenta localizar e abrir a instalação do Discord.
-pub fn launch_discord() -> bool {
-    imp_launch_discord()
+/// Abre o cliente selecionado sem misturar Discord e Equibop.
+pub fn launch_client(client: Client) -> bool {
+    log_event("client.request", format!("client={client:?}"));
+    let launched = imp_launch_client(client);
+    log_event(
+        "client.result",
+        format!("client={client:?} launched={launched}"),
+    );
+    launched
 }
 
 /// Retorna um comando adequado para instalar um agente Polkit.

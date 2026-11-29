@@ -6,7 +6,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
-use sysinfo::System;
+use sysinfo::{ProcessStatus, System};
 
 /// Versão mínima compatível com a configuração gerada.
 const MIN_VERSION: (u32, u32, u32) = (1, 12, 0);
@@ -237,13 +237,15 @@ pub fn is_tunnel_running() -> bool {
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     sys.processes().values().any(|p| {
-        p.name()
-            .to_string_lossy()
-            .eq_ignore_ascii_case(singbox_bin_name())
+        p.status() != ProcessStatus::Zombie
+            && p.name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(singbox_bin_name())
     })
 }
 
 pub fn stop_tunnel() {
+    crate::platform::log_event("singbox.stop.request", "searching for sing-box processes");
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
     for p in sys.processes().values() {
@@ -251,10 +253,25 @@ pub fn stop_tunnel() {
             .to_string_lossy()
             .eq_ignore_ascii_case(singbox_bin_name())
         {
-            p.kill();
+            let killed = p.kill();
+            crate::platform::log_event(
+                "singbox.kill",
+                format!("pid={} requested={killed}", p.pid()),
+            );
         }
     }
-    std::thread::sleep(Duration::from_millis(500));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < deadline {
+        if !is_tunnel_running() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    crate::platform::log_event(
+        "singbox.stop.result",
+        format!("running_after_stop={}", is_tunnel_running()),
+    );
 }
 
 /// Remove o log quando ele ultrapassa 20 MB.
@@ -275,7 +292,7 @@ pub fn validate_config(app_dir: &Path) -> Result<()> {
     let output = std::process::Command::new(&exe)
         .arg("check")
         .arg("-c")
-        .arg("config.json")
+        .arg(config_path(app_dir))
         .current_dir(app_dir)
         .output()
         .with_context(|| format!("failed to validate {}", exe.display()))?;
@@ -301,10 +318,42 @@ pub fn validate_config(app_dir: &Path) -> Result<()> {
 }
 
 pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
+    crate::platform::log_event(
+        "singbox.spawn.request",
+        format!(
+            "executable={} config={} config_exists={} app_dir={}",
+            singbox_path(app_dir).display(),
+            config_path(app_dir).display(),
+            config_path(app_dir).is_file(),
+            app_dir.display()
+        ),
+    );
     let exe = singbox_path(app_dir);
     let mut cmd = std::process::Command::new(&exe);
-    cmd.arg("run").arg("-c").arg("config.json");
+    cmd.arg("run").arg("-c").arg(config_path(app_dir));
     cmd.current_dir(app_dir);
+    #[cfg(target_os = "linux")]
+    {
+        let log_path = log_path(app_dir);
+        let log_file = std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&log_path)
+            .with_context(|| format!("failed to open {}", log_path.display()))?;
+        let log_stderr = log_file
+            .try_clone()
+            .with_context(|| format!("failed to duplicate {}", log_path.display()))?;
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::from(log_file))
+            .stderr(Stdio::from(log_stderr));
+        crate::platform::log_event(
+            "singbox.output.redirected",
+            format!("stdout_stderr={}", log_path.display()),
+        );
+    }
+
+    #[cfg(not(target_os = "linux"))]
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -316,32 +365,74 @@ pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    cmd.spawn()
-        .with_context(|| format!("failed to start {}", exe.display()))
+    let child = cmd
+        .spawn()
+        .with_context(|| format!("failed to start {}", exe.display()));
+    match &child {
+        Ok(process) => {
+            crate::platform::log_event("singbox.spawned", format!("pid={}", process.id()))
+        }
+        Err(error) => crate::platform::log_event("singbox.spawn.error", error.to_string()),
+    }
+    child
 }
 
 /// Verifica a conectividade usando o resolvedor e a rota atuais do sistema.
 pub fn connectivity_ok() -> bool {
-    let Ok(addresses) = "example.com:443".to_socket_addrs() else {
-        return false;
+    let addresses = match "example.com:443".to_socket_addrs() {
+        Ok(addresses) => addresses.collect::<Vec<_>>(),
+        Err(error) => {
+            crate::platform::log_event(
+                "tunnel.connectivity.resolve_error",
+                format!("host=example.com:443 error={error}"),
+            );
+            return false;
+        }
     };
 
-    addresses
-        .take(4)
-        .any(|address| TcpStream::connect_timeout(&address, Duration::from_secs(4)).is_ok())
+    for address in addresses.into_iter().take(4) {
+        match TcpStream::connect_timeout(&address, Duration::from_secs(4)) {
+            Ok(_) => {
+                crate::platform::log_event(
+                    "tunnel.connectivity.tcp_ok",
+                    format!("address={address}"),
+                );
+                return true;
+            }
+            Err(error) => crate::platform::log_event(
+                "tunnel.connectivity.tcp_error",
+                format!("address={address} error={error}"),
+            ),
+        }
+    }
+    false
 }
 
 /// Aguarda o TUN inicializar antes de testar a conectividade.
-pub fn wait_for_tun_adapter(timeout: Duration) {
+pub fn wait_for_tun_adapter(timeout: Duration) -> bool {
+    crate::platform::log_event("tunnel.adapter.wait", format!("timeout={:?}", timeout));
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {
         if !is_tunnel_running() {
-            return;
+            crate::platform::log_event("tunnel.adapter.stopped", "sing-box stopped while waiting");
+            return false;
         }
-        if crate::platform::default_interface().is_some() {
+        #[cfg(target_os = "linux")]
+        let interface = crate::platform::tun_interface();
+        #[cfg(not(target_os = "linux"))]
+        let interface = crate::platform::default_interface();
+        if let Some(interface) = interface {
+            crate::platform::log_event("tunnel.adapter.ready", format!("interface={interface}"));
             std::thread::sleep(Duration::from_secs(3));
-            return;
+            return true;
         }
         std::thread::sleep(Duration::from_millis(750));
     }
+    #[cfg(target_os = "linux")]
+    crate::platform::log_event(
+        "tunnel.adapter.network_snapshot",
+        crate::platform::network_snapshot(),
+    );
+    crate::platform::log_event("tunnel.adapter.timeout", "TUN interface was not found");
+    false
 }

@@ -11,6 +11,14 @@ mod tunnel;
 mod gui;
 
 fn main() -> anyhow::Result<()> {
+    platform::log_event(
+        "app.start",
+        format!(
+            "args={:?} elevated={}",
+            std::env::args().skip(1).collect::<Vec<_>>(),
+            platform::is_elevated()
+        ),
+    );
     let args: Vec<String> = std::env::args().collect();
 
     // Modo usado pelo autostart para iniciar o túnel sem abrir a interface.
@@ -27,5 +35,11 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
-    gui::run()
+    let result = gui::run();
+    if let Err(error) = &result {
+        platform::log_event("app.error", error.to_string());
+    } else {
+        platform::log_event("app.exit", "GUI exited");
+    }
+    result
 }
