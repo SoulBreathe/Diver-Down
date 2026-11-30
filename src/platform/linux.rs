@@ -207,16 +207,16 @@ fn which(bin: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Retorna um snapshot das interfaces e regras Linux para diagnóstico.
+/// Retorna um snapshot das interfaces, rotas, regras e firewall Linux.
 pub fn network_snapshot() -> String {
-    let commands = [
-        ("link", ["-details", "link", "show"]),
-        ("route", ["-details", "route", "show"]),
-        ("rule", ["-details", "rule", "show"]),
+    let commands: &[(&str, &[&str])] = &[
+        ("link", &["-details", "link", "show"]),
+        ("route", &["-details", "route", "show", "table", "all"]),
+        ("rule", &["-details", "rule", "show"]),
     ];
     let mut snapshot = String::new();
     for (label, args) in commands {
-        match Command::new("ip").args(args).output() {
+        match Command::new("ip").args(*args).output() {
             Ok(output) => {
                 snapshot.push_str(&format!(
                     "{label}: {}\n",
@@ -232,7 +232,57 @@ pub fn network_snapshot() -> String {
             Err(error) => snapshot.push_str(&format!("{label}_error: {error}\n")),
         }
     }
+    snapshot.push_str("firewall:\n");
+    snapshot.push_str(&firewall_snapshot());
     snapshot
+}
+
+/// Inspeciona apenas ferramentas disponíveis, sem alterar regras do sistema.
+/// O resultado é limitado para evitar que o events.log cresça sem controle.
+pub fn firewall_snapshot() -> String {
+    let probes: &[(&str, &[&str])] = &[
+        ("ufw", &["status", "verbose"]),
+        ("firewall-cmd", &["--state"]),
+        ("nft", &["list", "ruleset"]),
+        ("iptables", &["-S"]),
+    ];
+    let mut snapshot = String::new();
+    for (program, args) in probes {
+        if !which(program) {
+            continue;
+        }
+        match Command::new(program).args(*args).output() {
+            Ok(output) => {
+                snapshot.push_str(&format!(
+                    "{program}: status={} output={}\\n",
+                    output.status,
+                    String::from_utf8_lossy(&output.stdout)
+                ));
+                if !output.stderr.is_empty() {
+                    snapshot.push_str(&format!(
+                        "{program}_stderr={}\\n",
+                        String::from_utf8_lossy(&output.stderr)
+                    ));
+                }
+            }
+            Err(error) => snapshot.push_str(&format!("{program}_error={error}\\n")),
+        }
+    }
+    if snapshot.is_empty() {
+        snapshot.push_str("no supported firewall command found\\n");
+    }
+    snapshot.chars().take(12_000).collect()
+}
+
+/// Indica somente políticas explicitamente incompatíveis com tráfego pela TUN.
+pub fn firewall_likely_blocks_tun() -> bool {
+    let snapshot = firewall_snapshot().to_ascii_lowercase();
+    snapshot.contains("policy drop")
+        || snapshot.contains("policy reject")
+        || snapshot.contains("deny (routed)")
+        || snapshot.contains("default: deny (routed)")
+        || snapshot.contains("iifname \\\"diver-down\\\" drop")
+        || snapshot.contains("iif diver-down drop")
 }
 
 /// Retorna o nome fixo da interface TUN criada pelo sing-box quando ela existe.

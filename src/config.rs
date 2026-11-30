@@ -217,8 +217,9 @@ pub fn build_singbox_config(
     };
 
     let mut route_exclude_address: Vec<String> = Vec::new();
-    if conf.endpoint_host.parse::<std::net::Ipv4Addr>().is_ok() {
-        route_exclude_address.push(format!("{}/32", conf.endpoint_host));
+    if let Ok(endpoint_ip) = conf.endpoint_host.parse::<std::net::IpAddr>() {
+        let prefix = if endpoint_ip.is_ipv4() { 32 } else { 128 };
+        route_exclude_address.push(format!("{endpoint_ip}/{prefix}"));
     }
 
     let discord_processes = discord_process_names();
@@ -378,7 +379,11 @@ AllowedIPs = 0.0.0.0/0, ::/0
         let cfg = build_singbox_config(&conf, None).unwrap();
         assert_eq!(
             cfg["endpoints"][0]["peers"][0]["pre_shared_key"],
-            conf.pre_shared_key.as_deref().unwrap()
+            "cHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHA="
+        );
+        assert_eq!(
+            cfg["inbounds"][0]["route_exclude_address"][0],
+            "2001:db8::10/128"
         );
     }
 

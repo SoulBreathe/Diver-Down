@@ -132,6 +132,12 @@ pub fn network_snapshot() -> String {
     linux::network_snapshot()
 }
 
+/// Retorna um diagnóstico conservador de firewall Linux.
+#[cfg(target_os = "linux")]
+pub fn firewall_likely_blocks_tun() -> bool {
+    linux::firewall_likely_blocks_tun()
+}
+
 /// Retorna a interface que atende a rota padrão atual.
 pub fn default_interface() -> Option<String> {
     imp_default_interface()

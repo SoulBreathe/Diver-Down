@@ -122,6 +122,29 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
     }
 
     if !ok {
+        #[cfg(target_os = "linux")]
+        {
+            let firewall_suspected = platform::firewall_likely_blocks_tun();
+            platform::log_event(
+                "tunnel.connectivity.diagnosis",
+                format!(
+                    "tun_present={} firewall_policy_drop_or_deny={firewall_suspected}",
+                    platform::tun_interface().is_some()
+                ),
+            );
+            platform::log_event("tunnel.network_snapshot", platform::network_snapshot());
+            if firewall_suspected {
+                progress("Conectividade bloqueada pela política do firewall na interface TUN.");
+                platform::log_event(
+                    "tunnel.rollback.reason",
+                    "firewall policy appears to block traffic from diver-down",
+                );
+            } else {
+                progress("Conectividade TCP falhou; consulte o diagnóstico de rede.");
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        progress("A conectividade falhou; as alterações serão revertidas.");
         platform::log_event("tunnel.rollback", "connectivity check failed");
         log_singbox_tail(app_dir, "tunnel.rollback_log");
         singbox::stop_tunnel();
@@ -242,10 +265,12 @@ fn log_shows_dead_endpoint(app_dir: &Path, offset: u64) -> bool {
 
 /// Intervalo entre verificações de saúde.
 const HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60);
+const MAX_HEALTH_RESTART_FAILURES: u8 = 3;
 
 /// Inicia o monitor que recupera o túnel após quedas ou suspensão do sistema.
 pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
     std::thread::spawn(move || {
+        let mut consecutive_restart_failures = 0u8;
         loop {
             std::thread::sleep(HEALTH_CHECK_INTERVAL);
 
@@ -258,17 +283,61 @@ pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
             }
 
             let running = singbox::is_tunnel_running();
-            let healthy = running && singbox::connectivity_ok();
-            if healthy {
+            // Não inicializa um túnel que o usuário não iniciou. Isso evita que
+            // uma instalação sem config ou um processo encerrado cause ciclos
+            // infinitos de alteração de rota a cada intervalo de saúde.
+            if !running {
+                platform::log_event(
+                    "tunnel.health.skip",
+                    "sing-box is not running; automatic restart not attempted",
+                );
                 continue;
             }
 
-            let message =
-                format!("health check failed (tunnel_running={running}); restarting the tunnel");
+            if singbox::connectivity_ok() {
+                consecutive_restart_failures = 0;
+                continue;
+            }
+
+            #[cfg(target_os = "linux")]
+            {
+                let firewall_suspected = platform::firewall_likely_blocks_tun();
+                platform::log_event(
+                    "tunnel.health.diagnosis",
+                    format!("firewall_policy_drop_or_deny={firewall_suspected}"),
+                );
+                platform::log_event(
+                    "tunnel.health.network_snapshot",
+                    platform::network_snapshot(),
+                );
+            }
+
+            consecutive_restart_failures = consecutive_restart_failures.saturating_add(1);
+            let message = format!(
+                "health check failed (attempt {consecutive_restart_failures}/{MAX_HEALTH_RESTART_FAILURES}); restarting the tunnel"
+            );
             platform::log_event("tunnel.health.restart", &message);
             log_health(&app_dir, &message);
 
-            let _ = restart_tunnel(&app_dir, |msg| log_health(&app_dir, msg));
+            let outcome = restart_tunnel(&app_dir, |msg| log_health(&app_dir, msg));
+            if matches!(
+                outcome,
+                Ok(StartOutcome::Running | StartOutcome::AlreadyRunning)
+            ) {
+                consecutive_restart_failures = 0;
+                continue;
+            }
+            if consecutive_restart_failures >= MAX_HEALTH_RESTART_FAILURES {
+                TUNNEL_ENABLED.store(false, Ordering::Relaxed);
+                platform::log_event(
+                    "tunnel.health.disabled",
+                    "automatic restart disabled after repeated failures; start the tunnel manually after fixing the network",
+                );
+                log_health(
+                    &app_dir,
+                    "monitor disabled after repeated failures; automatic route changes stopped",
+                );
+            }
         }
     });
 }
