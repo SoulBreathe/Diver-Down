@@ -19,7 +19,7 @@ Uma VPN tradicional roteia todo o tráfego da sua rede por um único servidor. I
 
 ## Como funciona
 
-O app utiliza o [sing-box](https://github.com/SagerNet/sing-box) para criar um adaptador TUN ligado ao seu túnel WireGuard. O tráfego é roteado **pelo nome do processo**. Diferente de uma simples flag `--proxy-server` (que afeta apenas TCP), isso garante que o tráfego UDP (voz e vídeo) também seja capturado corretamente.
+O app utiliza o [sing-box](https://github.com/SagerNet/sing-box) para criar um adaptador TUN ligado ao seu túnel WireGuard. O tráfego é roteado **pelo nome do processo**. No Linux, o modo `stack=system` pode fazer o tráfego de outros aplicativos aparecer passando pela interface TUN para ser classificado; isso não significa que ele esteja saindo pelo WireGuard. Apenas os processos selecionados usam o outbound `vpn`; o restante usa `direct` vinculado à interface física. Diferente de uma simples flag `--proxy-server` (que afeta apenas TCP), isso garante que o tráfego UDP (voz e vídeo) também seja capturado corretamente.
 
 No Linux, o app busca pelos processos `Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop` e `vesktop` (cobrindo pacotes oficiais, Flatpaks, Snaps e alternativas populares). Como a captura de tráfego por processo exige privilégios de administrador, o app solicita elevação via UAC no Windows e `pkexec` (ou `sudo`) no Linux.
 
@@ -102,6 +102,24 @@ Não execute o `diver-down.exe` diretamente da pasta de downloads se quiser uma 
 
 Na primeira execução, o app solicitará privilégios de administrador (`pkexec` ou `sudo`) para criar a interface virtual TUN.
 
+Para instalar um binário local ou o release Linux em `~/.local/bin`:
+
+```sh
+./packaging/linux/install.sh target/release/diver-down
+```
+
+Para instalar globalmente em `/usr/local/bin`:
+
+```sh
+sudo ./packaging/linux/install.sh --system target/release/diver-down
+```
+
+Remova a instalação de usuário com:
+
+```sh
+./packaging/linux/install.sh --uninstall
+```
+
 1. Clique em **Select VPN config file & Install**.
 2. Escolha um arquivo `.conf` do WireGuard fornecido pela sua VPN.
 3. O app baixará o `sing-box` (e o `wintun` no Windows), configurará as rotas e iniciará o túnel.
@@ -111,6 +129,7 @@ Todo o estado da aplicação (binários, configurações, perfis e logs) fica sa
 ## Limitações Conhecidas
 
 - **Todas as instâncias do Discord são tuneladas:** Como a rota é baseada no nome do processo, qualquer Discord aberto passará pela VPN.
+- **A TUN pode aparecer no caminho de outros aplicativos no Linux:** Com `auto_route` e `stack=system`, o kernel encaminha o tráfego pela TUN para o sing-box classificar. Aplicativos não selecionados devem sair pelo outbound direto, não pelo WireGuard.
 - **Requer Root/Admin:** Alterar rotas do sistema obrigatoriamente exige elevação de privilégios.
 - **Falso Positivo em Antivírus:** Softwares de segurança corporativa podem sinalizar o app por tentar criar adaptadores virtuais de rede silenciosamente.
 - **Limite do Snap/Flatpak no Linux:** O kernel do Linux limita o campo `comm` a 15 caracteres. O nome `DiscordDevelopment` vira `DiscordDevelopm`, o que pode causar falhas na identificação desta versão específica.

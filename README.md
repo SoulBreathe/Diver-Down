@@ -19,7 +19,7 @@ A full-tunnel VPN routes all your network traffic through a single server. This 
 
 ## How it works
 
-The app uses [sing-box](https://github.com/SagerNet/sing-box) to create a TUN adapter backed by your WireGuard tunnel. Traffic is matched and routed **by process name**. Unlike a simple `--proxy-server` flag (which only handles TCP), this ensures that UDP traffic like voice, video, and screen sharing is properly tunneled.
+The app uses [sing-box](https://github.com/SagerNet/sing-box) to create a TUN adapter backed by your WireGuard tunnel. Traffic is matched and routed **by process name**. On Linux, `stack=system` may make other applications appear to traverse the TUN while sing-box classifies them; that does not mean they use the WireGuard outbound. Only selected processes use `vpn`; the rest use `direct` bound to the physical interface. Unlike a simple `--proxy-server` flag (which only handles TCP), this ensures that UDP traffic like voice, video, and screen sharing is properly tunneled.
 
 On Linux, the app looks for `Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop`, and `vesktop` (covering official builds, Flatpaks, Snaps, and popular alternatives). Because capturing traffic by process name requires elevated privileges, Diver Down requests UAC on Windows and `pkexec` (or `sudo`) on Linux.
 
@@ -85,6 +85,24 @@ Linux builds require standard GTK/X11/Wayland development headers for the native
 
 On its first run, the app will request elevated privileges (UAC on Windows, `pkexec` on Linux) to create the TUN adapter.
 
+To install a local binary into `~/.local/bin`:
+
+```sh
+./packaging/linux/install.sh target/release/diver-down
+```
+
+For a system-wide installation:
+
+```sh
+sudo ./packaging/linux/install.sh --system target/release/diver-down
+```
+
+Remove a user installation with:
+
+```sh
+./packaging/linux/install.sh --uninstall
+```
+
 1. Click **Select VPN config file & Install**.
 2. Pick a WireGuard `.conf` file.
 3. The app downloads `sing-box` (and `wintun` on Windows), builds the configuration, and starts the tunnel.
@@ -94,6 +112,7 @@ All state (binaries, configs, profiles, logs) is stored next to the executable o
 ## Known Limitations
 
 - **All Discord instances are tunneled:** Routing is done by process name, so if the tunnel is running, all open Discord windows are routed through it.
+- **The Linux TUN may appear in other applications' route path:** With `auto_route` and `stack=system`, the kernel sends traffic through TUN for classification. Non-selected applications should leave through the direct outbound, not WireGuard.
 - **Requires Root/Admin:** Process-based traffic routing fundamentally requires elevated privileges on both OSes.
 - **Endpoint Security:** Corporate endpoint protection software may flag a self-elevating app creating virtual network adapters.
 - **Flatpak/Snap limit on Linux:** The Linux kernel limits the `comm` field to 15 characters. `DiscordDevelopment` is truncated to `DiscordDevelopm`, which may cause matching issues for that specific channel.

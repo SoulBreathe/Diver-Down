@@ -72,6 +72,7 @@ jobs:
 
                   mkdir -p target/release
                   cp target/${{ matrix.target }}/release/diver-down target/release/
+                  tar -C target/release -czf diver-down-linux-amd64.tar.gz diver-down
 
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
@@ -83,6 +84,7 @@ jobs:
                       diver-down-windows-amd64.exe
                       target/installer/diver-down-setup.exe
                       packaging/appimage/*.AppImage
+                      diver-down-linux-amd64.tar.gz
                   draft: false
                   prerelease: false
                   generate_release_notes: true

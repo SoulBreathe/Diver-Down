@@ -8,11 +8,11 @@
 #   cd packaging/aur && makepkg -si
 
 pkgname=diver-down
-pkgver=0.1.13
+pkgver=0.1.16
 pkgrel=1
 pkgdesc="Routes only Discord's traffic through a WireGuard VPN, leaving the rest of the system on its normal connection"
 arch=('x86_64' 'aarch64')
-url="https://github.com/yourname/diver-down"
+url="https://github.com/SoulBreathe/Diver-Down"
 license=('MIT')
 depends=('gtk3' 'libxkbcommon' 'polkit')
 makedepends=('cargo')
@@ -20,8 +20,8 @@ optdepends=(
     'polkit-gnome: desktop authentication dialog (GNOME/most WMs)'
     'lxqt-policykit: desktop authentication dialog (LXQt)'
 )
-source=("$pkgname-$pkgver.tar.gz::https://github.com/yourname/diver-down/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP') # run `updpkgsums` after setting a real pkgver
+source=("$pkgname-$pkgver.tar.gz::https://github.com/SoulBreathe/Diver-Down/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP') # generate with updpkgsums before publishing
 
 build() {
     cd "$pkgname-$pkgver"
