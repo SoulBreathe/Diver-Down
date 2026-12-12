@@ -116,7 +116,7 @@ All state (binaries, configs, profiles, logs) is stored next to the executable o
 - **Requires Root/Admin:** Process-based traffic routing fundamentally requires elevated privileges on both OSes.
 - **Endpoint Security:** Corporate endpoint protection software may flag a self-elevating app creating virtual network adapters.
 - **Flatpak/Snap limit on Linux:** The Linux kernel limits the `comm` field to 15 characters. `DiscordDevelopment` is truncated to `DiscordDevelopm`, which may cause matching issues for that specific channel.
-- **No Tray Icon:** A background tray icon is not currently implemented.
+- **System tray:** Closing the window hides the app in the system tray; use the tray menu to reopen or quit.
 - **No SmartScreen Signature:** The Windows executable is currently unsigned.
 
 ## Contributing

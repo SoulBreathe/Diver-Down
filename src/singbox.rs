@@ -254,24 +254,26 @@ pub fn is_tunnel_running(app_dir: &Path) -> bool {
     let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) else {
         return false;
     };
-    if process.status() == ProcessStatus::Zombie
-        || !process
+    let basic_valid = process.status() != ProcessStatus::Zombie
+        && process
             .name()
             .to_string_lossy()
-            .eq_ignore_ascii_case(singbox_bin_name())
-    {
-        return false;
-    }
+            .eq_ignore_ascii_case(singbox_bin_name());
+
     #[cfg(target_os = "linux")]
     {
+        if !basic_valid {
+            return false;
+        }
         let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
         let expected_path = config_path(app_dir);
         let expected = expected_path.to_string_lossy();
-        if !String::from_utf8_lossy(&cmdline).contains(expected.as_ref()) {
-            return false;
-        }
+        String::from_utf8_lossy(&cmdline).contains(expected.as_ref())
     }
-    true
+    #[cfg(not(target_os = "linux"))]
+    {
+        basic_valid
+    }
 }
 
 fn signal_process(pid: u32, signal: &str) -> bool {

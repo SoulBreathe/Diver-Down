@@ -133,7 +133,7 @@ Todo o estado da aplicação (binários, configurações, perfis e logs) fica sa
 - **Requer Root/Admin:** Alterar rotas do sistema obrigatoriamente exige elevação de privilégios.
 - **Falso Positivo em Antivírus:** Softwares de segurança corporativa podem sinalizar o app por tentar criar adaptadores virtuais de rede silenciosamente.
 - **Limite do Snap/Flatpak no Linux:** O kernel do Linux limita o campo `comm` a 15 caracteres. O nome `DiscordDevelopment` vira `DiscordDevelopm`, o que pode causar falhas na identificação desta versão específica.
-- **Sem Ícone na Bandeja (Tray):** O app não minimiza para a bandeja do sistema atualmente.
+- **Bandeja do sistema:** Fechar a janela minimiza o app para a bandeja; use o menu da bandeja para reabrir ou sair.
 - **Sem Assinatura (Windows):** O executável do Windows ainda não possui certificado, o que ativará o alerta do SmartScreen.
 
 ## Contribuindo

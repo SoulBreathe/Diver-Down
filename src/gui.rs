@@ -6,6 +6,8 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 const BRAND_PINK: egui::Color32 = egui::Color32::from_rgb(246, 87, 169);
 const LOG_GREEN: egui::Color32 = egui::Color32::from_rgb(43, 168, 110);
@@ -21,6 +23,67 @@ const BORDER_SUBTLE: egui::Color32 = egui::Color32::from_rgb(42, 46, 62);
 
 const DISCORD_BLURPLE: egui::Color32 = egui::Color32::from_rgb(88, 101, 242);
 const TEXT_PRIMARY: egui::Color32 = egui::Color32::from_rgb(243, 244, 246);
+
+struct SystemTray {
+    _icon: TrayIcon,
+    show_id: tray_icon::menu::MenuId,
+    quit_id: tray_icon::menu::MenuId,
+}
+
+impl SystemTray {
+    fn new() -> anyhow::Result<Self> {
+        let menu = Menu::new();
+        let show = MenuItem::new("Abrir Diver Down", true, None);
+        let quit = MenuItem::new("Sair", true, None);
+        menu.append(&show)?;
+        menu.append(&quit)?;
+        let icon = Icon::from_rgba(tray_icon_rgba(), 16, 16)
+            .map_err(|error| anyhow::anyhow!("ícone da bandeja inválido: {error}"))?;
+        let tray = TrayIconBuilder::new()
+            .with_tooltip("Diver Down")
+            .with_menu(Box::new(menu))
+            .with_icon(icon)
+            .build()
+            .map_err(|error| anyhow::anyhow!("não foi possível criar a bandeja: {error}"))?;
+        Ok(Self {
+            _icon: tray,
+            show_id: show.id().clone(),
+            quit_id: quit.id().clone(),
+        })
+    }
+
+    fn action(&self) -> Option<TrayAction> {
+        let event = MenuEvent::receiver().try_recv().ok()?;
+        if event.id == self.show_id {
+            Some(TrayAction::Show)
+        } else if event.id == self.quit_id {
+            Some(TrayAction::Quit)
+        } else {
+            None
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TrayAction {
+    Show,
+    Quit,
+}
+
+fn tray_icon_rgba() -> Vec<u8> {
+    let mut pixels = vec![0u8; 16 * 16 * 4];
+    for y in 0..16 {
+        for x in 0..16 {
+            let dx = x as i32 - 7;
+            let dy = y as i32 - 7;
+            if dx * dx + dy * dy <= 42 {
+                let offset = (y * 16 + x) * 4;
+                pixels[offset..offset + 4].copy_from_slice(&[246, 87, 169, 255]);
+            }
+        }
+    }
+    pixels
+}
 
 fn configure_theme(ctx: &egui::Context) {
     let mut visuals = egui::Visuals::dark();
@@ -69,6 +132,8 @@ struct App {
     upload_rate: f64,
     diagnostic_text: String,
     last_diagnostic_refresh: Instant,
+    tray: Option<SystemTray>,
+    exit_requested: bool,
 }
 
 impl App {
@@ -113,6 +178,14 @@ impl App {
             upload_rate: 0.0,
             diagnostic_text: String::new(),
             last_diagnostic_refresh: Instant::now() - Duration::from_secs(2),
+            tray: match SystemTray::new() {
+                Ok(tray) => Some(tray),
+                Err(error) => {
+                    platform::log_event("tray.create.failed", error.to_string());
+                    None
+                }
+            },
+            exit_requested: false,
         };
 
         if installed && !running {
@@ -678,6 +751,33 @@ impl App {
     }
 
     fn render_new_interface(&mut self, ui: &mut egui::Ui) {
+        if let Some(action) = self.tray.as_ref().and_then(SystemTray::action) {
+            match action {
+                TrayAction::Show => {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                }
+                TrayAction::Quit => {
+                    self.exit_requested = true;
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
+        let close_requested = ui.ctx().input(|input| input.viewport().close_requested());
+        if close_requested && !self.exit_requested && self.tray.is_some() {
+            // Fechar a janela equivale a minimizar para a bandeja. O menu
+            // "Sair" é o único caminho que encerra o processo e o túnel.
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ui.ctx()
+                .send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            platform::log_event(
+                "tray.window_hidden",
+                "window close redirected to system tray",
+            );
+        }
+
         self.poll();
         // Atualiza o status, o tracking e os arquivos de diagnóstico em tempo real.
         ui.ctx()
@@ -873,7 +973,7 @@ impl App {
                     ui.columns(3, |cols| {
                         if cols[0].add_enabled(!connected && !self.installing, egui::Button::new("●  Ligar túnel").min_size(egui::Vec2::new(cols[0].available_width(), 36.0))).clicked() { self.spawn_start_only(); }
                         if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(&self.app_dir); self.connected_since = None; self.status_text = "Túnel desligado".into(); self.status_color = LOG_YELLOW; self.open_enabled = singbox::config_path(&self.app_dir).is_file(); }
-                        if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(&self.app_dir); cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
+                        if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(&self.app_dir); self.exit_requested = true; cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
 
                     ui.add_space(16.0);

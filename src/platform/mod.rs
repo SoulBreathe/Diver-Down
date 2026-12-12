@@ -80,21 +80,21 @@ fn elevated_user_home() -> Option<PathBuf> {
 
 /// Ajusta permissões de arquivos que podem conter credenciais no Linux.
 /// Em outras plataformas, o sistema de arquivos/ACL é deixado intacto.
-pub fn secure_file(path: &std::path::Path) -> std::io::Result<()> {
+pub fn secure_file(_path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o600))?;
     }
     Ok(())
 }
 
 /// Restringe um diretório que contém configurações e credenciais.
-pub fn secure_directory(path: &std::path::Path) -> std::io::Result<()> {
+pub fn secure_directory(_path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
 }
