@@ -52,7 +52,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
         platform::log_event("tunnel.start.invalid_config", error.to_string());
         return Err(error);
     }
-    if singbox::is_tunnel_running() {
+    if singbox::is_tunnel_running(app_dir) {
         platform::log_event("tunnel.start.already_running", "sing-box already running");
         return Ok(StartOutcome::AlreadyRunning);
     }
@@ -83,7 +83,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
         );
     }
 
-    if !singbox::is_tunnel_running() {
+    if !singbox::is_tunnel_running(app_dir) {
         progress("Não foi possível iniciar o túnel.");
         platform::log_event("tunnel.start.failed", "sing-box exited during startup");
         log_singbox_tail(app_dir, "tunnel.start.failure_log");
@@ -91,11 +91,11 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
     }
 
     progress("Aguardando o adaptador do túnel...");
-    if !singbox::wait_for_tun_adapter(Duration::from_secs(40)) {
+    if !singbox::wait_for_tun_adapter(app_dir, Duration::from_secs(40)) {
         progress("A interface TUN não foi criada pelo sing-box.");
         platform::log_event("tunnel.start.failed", "TUN interface was not created");
         log_singbox_tail(app_dir, "tunnel.tun_failure_log");
-        singbox::stop_tunnel();
+        singbox::stop_tunnel(app_dir);
         return Ok(StartOutcome::FailedToStart);
     }
 
@@ -111,7 +111,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
             ok = true;
             break;
         }
-        if !singbox::is_tunnel_running() {
+        if !singbox::is_tunnel_running(app_dir) {
             platform::log_event(
                 "tunnel.connectivity.stopped",
                 "sing-box stopped during check",
@@ -147,7 +147,7 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
         progress("A conectividade falhou; as alterações serão revertidas.");
         platform::log_event("tunnel.rollback", "connectivity check failed");
         log_singbox_tail(app_dir, "tunnel.rollback_log");
-        singbox::stop_tunnel();
+        singbox::stop_tunnel(app_dir);
         progress("As alterações foram revertidas.");
         return Ok(StartOutcome::RolledBack);
     }
@@ -160,16 +160,16 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
 /// Reinicia o túnel para aplicar alterações no `config.json`.
 pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     platform::log_event("tunnel.restart", format!("app_dir={}", app_dir.display()));
-    singbox::stop_tunnel();
+    singbox::stop_tunnel(app_dir);
     singbox::reset_oversized_log(app_dir);
     start_tunnel(app_dir, on_progress)
 }
 
 /// Desliga o túnel por solicitação do usuário e impede que o monitor o reinicie.
-pub fn stop_tunnel() {
+pub fn stop_tunnel(app_dir: &Path) {
     platform::log_event("tunnel.stop.request", "user or lifecycle requested stop");
     TUNNEL_ENABLED.store(false, Ordering::Relaxed);
-    singbox::stop_tunnel();
+    singbox::stop_tunnel(app_dir);
     platform::log_event("tunnel.stopped", "stop request completed");
 }
 
@@ -190,7 +190,7 @@ pub fn run_headless() -> Result<()> {
     }
 
     // Evita duas instâncias disputando a mesma sessão WireGuard.
-    if singbox::is_tunnel_running() {
+    if singbox::is_tunnel_running(&app_dir) {
         platform::log_event(
             "tunnel.headless.already_running",
             "sing-box already running",
@@ -228,7 +228,7 @@ pub fn run_headless() -> Result<()> {
         }
 
         if log_shows_dead_endpoint(&app_dir, log_before) {
-            singbox::stop_tunnel();
+            singbox::stop_tunnel(&app_dir);
             std::thread::sleep(Duration::from_secs(15));
             continue;
         }
@@ -282,7 +282,7 @@ pub fn spawn_health_monitor(app_dir: std::path::PathBuf) {
                 continue;
             }
 
-            let running = singbox::is_tunnel_running();
+            let running = singbox::is_tunnel_running(&app_dir);
             // Não inicializa um túnel que o usuário não iniciou. Isso evita que
             // uma instalação sem config ou um processo encerrado cause ciclos
             // infinitos de alteração de rota a cada intervalo de saúde.

@@ -31,6 +31,18 @@ pub fn log_path(app_dir: &Path) -> PathBuf {
     app_dir.join("sing-box.log")
 }
 
+fn pid_path(app_dir: &Path) -> PathBuf {
+    app_dir.join("sing-box.pid")
+}
+
+fn read_pid(app_dir: &Path) -> Option<u32> {
+    std::fs::read_to_string(pid_path(app_dir))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn parse_version(text: &str) -> Option<(u32, u32, u32)> {
     let digits: Vec<u32> = text
         .split(|c: char| !c.is_ascii_digit())
@@ -232,45 +244,89 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Verifica se já existe um processo do sing-box em execução.
-pub fn is_tunnel_running() -> bool {
+/// Verifica somente o processo associado ao `app_dir` informado.
+pub fn is_tunnel_running(app_dir: &Path) -> bool {
+    let Some(pid) = read_pid(app_dir) else {
+        return false;
+    };
     let mut sys = System::new();
     sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    sys.processes().values().any(|p| {
-        p.status() != ProcessStatus::Zombie
-            && p.name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(singbox_bin_name())
-    })
-}
-
-pub fn stop_tunnel() {
-    crate::platform::log_event("singbox.stop.request", "searching for sing-box processes");
-    let mut sys = System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    for p in sys.processes().values() {
-        if p.name()
+    let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) else {
+        return false;
+    };
+    if process.status() == ProcessStatus::Zombie
+        || !process
+            .name()
             .to_string_lossy()
             .eq_ignore_ascii_case(singbox_bin_name())
-        {
-            let killed = p.kill();
+    {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let expected_path = config_path(app_dir);
+        let expected = expected_path.to_string_lossy();
+        if !String::from_utf8_lossy(&cmdline).contains(expected.as_ref()) {
+            return false;
+        }
+    }
+    true
+}
+
+fn signal_process(pid: u32, signal: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("kill")
+            .args([signal, &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = signal;
+        let _ = pid;
+        false
+    }
+}
+
+pub fn stop_tunnel(app_dir: &Path) {
+    crate::platform::log_event(
+        "singbox.stop.request",
+        format!("app_dir={}", app_dir.display()),
+    );
+    let Some(pid) = read_pid(app_dir) else {
+        crate::platform::log_event("singbox.stop.skip", "no process pid recorded");
+        return;
+    };
+
+    let term_requested = signal_process(pid, "-TERM");
+    crate::platform::log_event(
+        "singbox.term.requested",
+        format!("pid={pid} requested={term_requested}"),
+    );
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    while std::time::Instant::now() < deadline && is_tunnel_running(app_dir) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    if is_tunnel_running(app_dir) {
+        let mut sys = System::new();
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        if let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) {
+            let killed = process.kill();
             crate::platform::log_event(
-                "singbox.kill",
-                format!("pid={} requested={killed}", p.pid()),
+                "singbox.kill.forced",
+                format!("pid={pid} requested={killed}"),
             );
         }
     }
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline {
-        if !is_tunnel_running() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    let _ = std::fs::remove_file(pid_path(app_dir));
     crate::platform::log_event(
         "singbox.stop.result",
-        format!("running_after_stop={}", is_tunnel_running()),
+        format!("running_after_stop={}", is_tunnel_running(app_dir)),
     );
 }
 
@@ -365,16 +421,32 @@ pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let child = cmd
+    let mut child = match cmd
         .spawn()
-        .with_context(|| format!("failed to start {}", exe.display()));
-    match &child {
-        Ok(process) => {
-            crate::platform::log_event("singbox.spawned", format!("pid={}", process.id()))
+        .with_context(|| format!("failed to start {}", exe.display()))
+    {
+        Ok(child) => child,
+        Err(error) => {
+            crate::platform::log_event("singbox.spawn.error", error.to_string());
+            return Err(error);
         }
-        Err(error) => crate::platform::log_event("singbox.spawn.error", error.to_string()),
+    };
+    if let Err(error) = std::fs::write(pid_path(app_dir), child.id().to_string()) {
+        let _ = child.kill();
+        let error = anyhow::anyhow!("failed to write {}: {error}", pid_path(app_dir).display());
+        crate::platform::log_event("singbox.pid.error", error.to_string());
+        return Err(error);
     }
-    child
+    let _ = crate::platform::secure_file(&pid_path(app_dir));
+    crate::platform::log_event(
+        "singbox.spawned",
+        format!(
+            "pid={} pid_file={}",
+            child.id(),
+            pid_path(app_dir).display()
+        ),
+    );
+    Ok(child)
 }
 
 /// Verifica a conectividade usando o resolvedor e a rota atuais do sistema.
@@ -409,11 +481,11 @@ pub fn connectivity_ok() -> bool {
 }
 
 /// Aguarda o TUN inicializar antes de testar a conectividade.
-pub fn wait_for_tun_adapter(timeout: Duration) -> bool {
+pub fn wait_for_tun_adapter(app_dir: &Path, timeout: Duration) -> bool {
     crate::platform::log_event("tunnel.adapter.wait", format!("timeout={:?}", timeout));
     let deadline = std::time::Instant::now() + timeout;
     while std::time::Instant::now() < deadline {
-        if !is_tunnel_running() {
+        if !is_tunnel_running(app_dir) {
             crate::platform::log_event("tunnel.adapter.stopped", "sing-box stopped while waiting");
             return false;
         }

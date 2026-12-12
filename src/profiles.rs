@@ -26,10 +26,28 @@ fn load_index(app_dir: &Path) -> Index {
         .unwrap_or_default()
 }
 
+fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
+    let temporary = path.with_extension(format!("tmp-{}", std::process::id()));
+    {
+        let mut file = std::fs::File::create(&temporary)?;
+        use std::io::Write;
+        file.write_all(contents)?;
+        file.sync_all()?;
+    }
+    #[cfg(windows)]
+    if path.exists() {
+        std::fs::remove_file(path)?;
+    }
+    std::fs::rename(&temporary, path)?;
+    crate::platform::secure_file(path)?;
+    Ok(())
+}
+
 fn save_index(app_dir: &Path, index: &Index) -> Result<()> {
     std::fs::create_dir_all(profiles_dir(app_dir))?;
-    std::fs::write(index_path(app_dir), serde_json::to_string_pretty(index)?)
-        .context("writing profiles.json")
+    crate::platform::secure_directory(&profiles_dir(app_dir))?;
+    let contents = serde_json::to_string_pretty(index)?;
+    write_atomic(&index_path(app_dir), contents.as_bytes()).context("writing profiles.json")
 }
 
 /// Converte o nome do perfil para um formato seguro no sistema de arquivos.
@@ -69,7 +87,8 @@ pub fn active(app_dir: &Path) -> Option<String> {
 pub fn save(app_dir: &Path, desired_name: &str, conf_text: &str) -> Result<String> {
     let slug = slugify(desired_name);
     std::fs::create_dir_all(profiles_dir(app_dir))?;
-    std::fs::write(conf_path(app_dir, &slug), conf_text)
+    crate::platform::secure_directory(&profiles_dir(app_dir))?;
+    write_atomic(&conf_path(app_dir, &slug), conf_text.as_bytes())
         .with_context(|| format!("writing profile {slug}"))?;
 
     let mut index = load_index(app_dir);
