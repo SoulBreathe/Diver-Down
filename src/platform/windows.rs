@@ -113,6 +113,18 @@ pub fn default_interface() -> Option<String> {
 
 const TASK_NAME: &str = "DiverDown";
 
+/// Retorna se a tarefa agendada do aplicativo existe.
+pub fn autostart_enabled() -> bool {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let mut command = Command::new("schtasks");
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+        .args(["/query", "/tn", TASK_NAME])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 /// Registra ou remove a tarefa agendada usada pelo autostart.
 pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
     // Remove o registro anterior para evitar parâmetros antigos na tarefa.

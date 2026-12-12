@@ -286,7 +286,11 @@ pub fn build_singbox_config(
 
     let config = json!({
         "log": {
-            "level": if cfg!(target_os = "linux") { "trace" } else { "warn" },
+            "level": if cfg!(target_os = "linux") {
+                std::env::var("DIVER_DOWN_SINGBOX_LOG").unwrap_or_else(|_| "info".to_string())
+            } else {
+                "warn".to_string()
+            },
             "output": "sing-box.log",
             "timestamp": true
         },

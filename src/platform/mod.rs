@@ -13,18 +13,18 @@ pub enum Client {
 
 #[cfg(target_os = "windows")]
 use windows::{
-    default_interface as imp_default_interface, is_elevated as imp_is_elevated,
-    launch_client as imp_launch_client, relaunch_elevated as imp_relaunch_elevated,
-    set_autostart as imp_set_autostart,
+    autostart_enabled as imp_autostart_enabled, default_interface as imp_default_interface,
+    is_elevated as imp_is_elevated, launch_client as imp_launch_client,
+    relaunch_elevated as imp_relaunch_elevated, set_autostart as imp_set_autostart,
 };
 
 #[cfg(not(target_os = "windows"))]
 mod linux;
 #[cfg(not(target_os = "windows"))]
 use linux::{
-    default_interface as imp_default_interface, is_elevated as imp_is_elevated,
-    launch_client as imp_launch_client, relaunch_elevated as imp_relaunch_elevated,
-    set_autostart as imp_set_autostart,
+    autostart_enabled as imp_autostart_enabled, default_interface as imp_default_interface,
+    is_elevated as imp_is_elevated, launch_client as imp_launch_client,
+    relaunch_elevated as imp_relaunch_elevated, set_autostart as imp_set_autostart,
 };
 
 /// Retorna a pasta usada para binários, configurações e logs.
@@ -39,6 +39,9 @@ pub fn app_dir() -> PathBuf {
     }
     #[cfg(target_os = "linux")]
     {
+        if let Ok(directory) = std::env::var("DIVER_DOWN_DIR") {
+            return PathBuf::from(directory);
+        }
         if let Some(home) = elevated_user_home() {
             return home.join(".local").join("share").join("diver-down");
         }
@@ -73,6 +76,27 @@ fn elevated_user_home() -> Option<PathBuf> {
     let record = String::from_utf8_lossy(&output.stdout);
     let home = record.trim().split(':').nth(5)?;
     (!home.is_empty()).then(|| PathBuf::from(home))
+}
+
+/// Ajusta permissões de arquivos que podem conter credenciais no Linux.
+/// Em outras plataformas, o sistema de arquivos/ACL é deixado intacto.
+pub fn secure_file(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+/// Restringe um diretório que contém configurações e credenciais.
+pub fn secure_directory(path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// Registra um evento operacional no log compartilhado do aplicativo.
@@ -146,6 +170,11 @@ pub fn default_interface() -> Option<String> {
 /// Ativa ou desativa o início automático do túnel.
 pub fn set_autostart(enable: bool, app_dir: &std::path::Path) -> anyhow::Result<()> {
     imp_set_autostart(enable, app_dir)
+}
+
+/// Retorna o estado real do mecanismo de autostart da plataforma.
+pub fn autostart_enabled() -> bool {
+    imp_autostart_enabled()
 }
 
 /// Abre o cliente selecionado sem misturar Discord e Equibop.

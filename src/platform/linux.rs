@@ -254,22 +254,22 @@ pub fn firewall_snapshot() -> String {
         match Command::new(program).args(*args).output() {
             Ok(output) => {
                 snapshot.push_str(&format!(
-                    "{program}: status={} output={}\\n",
+                    "{program}: status={} output={}\n",
                     output.status,
                     String::from_utf8_lossy(&output.stdout)
                 ));
                 if !output.stderr.is_empty() {
                     snapshot.push_str(&format!(
-                        "{program}_stderr={}\\n",
+                        "{program}_stderr={}\n",
                         String::from_utf8_lossy(&output.stderr)
                     ));
                 }
             }
-            Err(error) => snapshot.push_str(&format!("{program}_error={error}\\n")),
+            Err(error) => snapshot.push_str(&format!("{program}_error={error}\n")),
         }
     }
     if snapshot.is_empty() {
-        snapshot.push_str("no supported firewall command found\\n");
+        snapshot.push_str("no supported firewall command found\n");
     }
     snapshot.chars().take(12_000).collect()
 }
@@ -330,6 +330,15 @@ fn systemd_unit_path() -> PathBuf {
     PathBuf::from("/etc/systemd/system").join(SERVICE_NAME)
 }
 
+/// Retorna se o serviço systemd do aplicativo está habilitado.
+pub fn autostart_enabled() -> bool {
+    Command::new("systemctl")
+        .args(["is-enabled", "--quiet", SERVICE_NAME])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 /// Registra ou remove o serviço systemd do autostart.
 pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     if !is_elevated() {
@@ -348,16 +357,8 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     }
 
     let exe = std::env::current_exe().context("could not find my own executable path")?;
-    let launcher = app_dir.join("tunnel-launcher.sh");
-
-    std::fs::write(&launcher, launcher_script())
-        .with_context(|| format!("writing {}", launcher.display()))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755))?;
-    }
+    let exe = systemd_quote(&exe);
+    let app_dir = systemd_quote(app_dir);
 
     let unit = format!(
         "[Unit]\n\
@@ -367,6 +368,7 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
          \n\
          [Service]\n\
          Type=simple\n\
+         Environment=DIVER_DOWN_DIR={app_dir}\n\
          ExecStart={exe} --tunnel-only\n\
          WorkingDirectory={app_dir}\n\
          Restart=on-failure\n\
@@ -374,8 +376,8 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
          \n\
          [Install]\n\
          WantedBy=multi-user.target\n",
-        exe = exe.display(),
-        app_dir = app_dir.display(),
+        exe = exe,
+        app_dir = app_dir,
     );
 
     std::fs::write(&unit_path, unit).with_context(|| format!("writing {}", unit_path.display()))?;
@@ -393,15 +395,15 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Gera um script que aguarda a rede antes de iniciar o túnel.
-fn launcher_script() -> &'static str {
-    "#!/bin/sh\n\
-     # Gerado pelo Diver Down. Aguarda a rede antes de iniciar o túnel.
-     for i in $(seq 1 60); do\n\
-     if timeout 2 getent hosts example.com >/dev/null 2>&1; then break; fi\n\
-     \tsleep 3\n\
-     done\n\
-     exec \"$0\" --tunnel-only\n"
+fn systemd_quote(path: &Path) -> String {
+    format!(
+        "\"{}\"",
+        path.display()
+            .to_string()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('%', "%%")
+    )
 }
 
 #[derive(Debug)]

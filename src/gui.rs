@@ -2,9 +2,10 @@
 
 use crate::{config, platform, profiles, singbox, tunnel};
 use eframe::egui;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const BRAND_PINK: egui::Color32 = egui::Color32::from_rgb(246, 87, 169);
 const LOG_GREEN: egui::Color32 = egui::Color32::from_rgb(43, 168, 110);
@@ -59,17 +60,22 @@ struct App {
     profiles: Vec<String>,
     active_profile: Option<String>,
     connected_since: Option<Instant>,
+    tunnel_running: bool,
+    last_process_check: Instant,
     networks: sysinfo::Networks,
     last_traffic: Option<(Instant, u64, u64)>,
+    last_traffic_refresh: Instant,
     download_rate: f64,
     upload_rate: f64,
+    diagnostic_text: String,
+    last_diagnostic_refresh: Instant,
 }
 
 impl App {
     fn new(app_dir: PathBuf) -> Self {
         let installed =
             singbox::config_path(&app_dir).is_file() && singbox::singbox_path(&app_dir).is_file();
-        let running = singbox::is_tunnel_running();
+        let running = singbox::is_tunnel_running(&app_dir);
 
         let (status_text, status_color) = if installed {
             if running {
@@ -85,7 +91,7 @@ impl App {
             app_dir: app_dir.clone(),
             status_text,
             status_color,
-            autostart: true,
+            autostart: platform::autostart_enabled(),
             installing: false,
             open_enabled: installed,
             selected_client: platform::Client::Discord,
@@ -98,10 +104,15 @@ impl App {
             profiles: profiles::list(&app_dir),
             active_profile: profiles::active(&app_dir),
             connected_since: running.then(Instant::now),
+            tunnel_running: running,
+            last_process_check: Instant::now(),
             networks: sysinfo::Networks::new_with_refreshed_list(),
             last_traffic: None,
+            last_traffic_refresh: Instant::now() - Duration::from_secs(2),
             download_rate: 0.0,
             upload_rate: 0.0,
+            diagnostic_text: String::new(),
+            last_diagnostic_refresh: Instant::now() - Duration::from_secs(2),
         };
 
         if installed && !running {
@@ -131,8 +142,17 @@ impl App {
     }
 
     fn poll(&mut self) {
+        let now = Instant::now();
+        if now.duration_since(self.last_process_check) >= Duration::from_secs(1) {
+            self.tunnel_running = singbox::is_tunnel_running(&self.app_dir);
+            self.last_process_check = now;
+        }
         self.update_traffic();
-        let running = singbox::is_tunnel_running();
+        if self.last_diagnostic_refresh.elapsed() >= Duration::from_secs(1) {
+            self.diagnostic_text = collect_diagnostic_text(&self.app_dir);
+            self.last_diagnostic_refresh = Instant::now();
+        }
+        let running = self.tunnel_running;
         if running {
             if self.connected_since.is_none() {
                 self.connected_since = Some(Instant::now());
@@ -175,16 +195,27 @@ impl App {
     }
 
     fn update_traffic(&mut self) {
-        if !singbox::is_tunnel_running() {
+        if !self.tunnel_running {
             self.last_traffic = None;
             self.download_rate = 0.0;
             self.upload_rate = 0.0;
             return;
         }
-
+        if self.last_traffic_refresh.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        self.last_traffic_refresh = Instant::now();
         self.networks.refresh(true);
-        let received: u64 = self.networks.values().map(|data| data.received()).sum();
-        let transmitted: u64 = self.networks.values().map(|data| data.transmitted()).sum();
+        #[cfg(target_os = "linux")]
+        let (received, transmitted): (u64, u64) = platform::tun_interface()
+            .and_then(|name| self.networks.get(&name))
+            .map(|data| (data.received(), data.transmitted()))
+            .unwrap_or((0, 0));
+        #[cfg(not(target_os = "linux"))]
+        let (received, transmitted): (u64, u64) = (
+            self.networks.values().map(|data| data.received()).sum(),
+            self.networks.values().map(|data| data.transmitted()).sum(),
+        );
         let now = Instant::now();
         if let Some((previous_time, previous_received, previous_transmitted)) = self.last_traffic {
             let seconds = now.duration_since(previous_time).as_secs_f64();
@@ -226,7 +257,7 @@ impl Drop for App {
     fn drop(&mut self) {
         // Fechar a janela não pode deixar o sing-box ou o adaptador TUN
         // sobrevivendo em segundo plano.
-        tunnel::stop_tunnel();
+        tunnel::stop_tunnel(&self.app_dir);
     }
 }
 
@@ -359,6 +390,21 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         });
         return;
     }
+    if let Err(error) = platform::secure_directory(&app_dir) {
+        platform::log_event(
+            "gui.install.failed",
+            format!(
+                "stage=secure_app_dir path={} error={error}",
+                app_dir.display()
+            ),
+        );
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: format!("Não foi possível proteger o diretório do app: {error}"),
+            color_is_green: false,
+        });
+        return;
+    }
 
     let serialized = match serde_json::to_string_pretty(&json_cfg) {
         Ok(json) => json,
@@ -384,6 +430,21 @@ fn run_install(app_dir: PathBuf, conf_path: PathBuf, autostart: bool, tx: Sender
         let _ = tx.send(Msg::Done {
             ok: false,
             status: format!("Não foi possível escrever o config.json: {e}"),
+            color_is_green: false,
+        });
+        return;
+    }
+    if let Err(error) = platform::secure_file(&config_path) {
+        platform::log_event(
+            "gui.install.failed",
+            format!(
+                "stage=secure_config path={} error={error}",
+                config_path.display()
+            ),
+        );
+        let _ = tx.send(Msg::Done {
+            ok: false,
+            status: format!("Não foi possível proteger o config.json: {error}"),
             color_is_green: false,
         });
         return;
@@ -699,7 +760,7 @@ impl App {
                     });
 
                     ui.add_space(20.0);
-                    let mut connected = singbox::is_tunnel_running();
+                    let mut connected = self.tunnel_running;
                     let mut status_color = if connected { LOG_GREEN } else { LOG_RED };
                     egui::Frame::NONE.fill(BG_CARD)
                         .stroke(egui::Stroke::new(1.0, status_color.linear_multiply(0.35)))
@@ -712,7 +773,7 @@ impl App {
                                 let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(84.0), egui::Sense::click());
                                 if response.clicked() && !self.installing {
                                     if connected {
-                                        tunnel::stop_tunnel();
+                                        tunnel::stop_tunnel(&self.app_dir);
                                         connected = false;
                                         status_color = LOG_YELLOW;
                                         self.connected_since = None;
@@ -764,7 +825,33 @@ impl App {
                     ui.add_space(18.0);
                     ui.horizontal(|ui| { ui.label(egui::RichText::new("CONFIGURAÇÃO").size(11.5).strong().color(TEXT_MUTED)); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { ui.label(egui::RichText::new("WireGuard Split-App Engine").size(11.0).color(TEXT_MUTED)); }); });
                     egui::Frame::NONE.fill(BG_CARD).stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)).corner_radius(egui::CornerRadius::same(12)).inner_margin(egui::Margin::same(16)).show(ui, |ui| {
-                        ui.horizontal(|ui| { ui.vertical(|ui| { ui.label(egui::RichText::new("Iniciar automaticamente no arranque/sessão").color(TEXT_PRIMARY)); ui.label(egui::RichText::new("Ativa o encaminhamento do Discord assim que iniciar sessão no sistema.").size(12.0).color(TEXT_MUTED)); }); ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| { toggle_switch(ui, &mut self.autostart); }); });
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(egui::RichText::new("Iniciar automaticamente no arranque/sessão").color(TEXT_PRIMARY));
+                                ui.label(egui::RichText::new("Ativa o encaminhamento do Discord assim que iniciar sessão no sistema.").size(12.0).color(TEXT_MUTED));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let response = toggle_switch(ui, &mut self.autostart);
+                                if response.changed() {
+                                    match platform::set_autostart(self.autostart, &self.app_dir) {
+                                        Ok(()) => {
+                                            self.status_text = if self.autostart {
+                                                "Inicialização automática ativada".into()
+                                            } else {
+                                                "Inicialização automática desativada".into()
+                                            };
+                                            self.status_color = LOG_GREEN;
+                                        }
+                                        Err(error) => {
+                                            self.autostart = !self.autostart;
+                                            self.status_text = format!("Falha ao configurar autostart: {error}");
+                                            self.status_color = LOG_RED;
+                                            platform::log_event("autostart.error", error.to_string());
+                                        }
+                                    }
+                                }
+                            });
+                        });
                         ui.add_space(10.0); ui.separator(); ui.add_space(10.0);
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new("Perfil de VPN salvo:").color(TEXT_MUTED));
@@ -785,8 +872,8 @@ impl App {
                     ui.add_space(16.0);
                     ui.columns(3, |cols| {
                         if cols[0].add_enabled(!connected && !self.installing, egui::Button::new("●  Ligar túnel").min_size(egui::Vec2::new(cols[0].available_width(), 36.0))).clicked() { self.spawn_start_only(); }
-                        if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); self.connected_since = None; self.status_text = "Túnel desligado".into(); self.status_color = LOG_YELLOW; self.open_enabled = singbox::config_path(&self.app_dir).is_file(); }
-                        if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(); cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
+                        if cols[1].add_enabled(connected && !self.installing, egui::Button::new("●  Desligar túnel").min_size(egui::Vec2::new(cols[1].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(&self.app_dir); self.connected_since = None; self.status_text = "Túnel desligado".into(); self.status_color = LOG_YELLOW; self.open_enabled = singbox::config_path(&self.app_dir).is_file(); }
+                        if cols[2].add_enabled(!self.installing, egui::Button::new("⇱  Sair e desligar túnel").min_size(egui::Vec2::new(cols[2].available_width(), 36.0))).clicked() { tunnel::stop_tunnel(&self.app_dir); cols[2].ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
 
                     ui.add_space(16.0);
@@ -804,20 +891,21 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(14, 12))
                         .show(ui, |ui| {
                             ui.set_min_width(ui.available_width());
-                            let mut text = format!(
+                            let text = format!(
                                 "=== status atual ===\n{}\n\n{}",
                                 self.status_text,
-                                collect_diagnostic_text(&self.app_dir),
+                                self.diagnostic_text,
                             );
+                            let lines: Vec<&str> = text.lines().collect();
                             egui::ScrollArea::vertical()
                                 .max_height(230.0)
-                                .show(ui, |ui| {
-                                    ui.add(
-                                        egui::TextEdit::multiline(&mut text)
-                                            .desired_width(ui.available_width())
-                                            .desired_rows(11)
-                                            .font(egui::TextStyle::Monospace),
-                                    );
+                                .stick_to_bottom(true)
+                                .show_rows(ui, 14.0, lines.len(), |ui, row_range| {
+                                    for row in row_range {
+                                        if let Some(line) = lines.get(row) {
+                                            ui.monospace(*line);
+                                        }
+                                    }
                                 });
                             ui.horizontal(|ui| {
                                 if ui.button("Copiar registro").clicked() {
@@ -862,9 +950,13 @@ fn toggle_switch(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
 }
 
 fn read_tail(path: &Path, max_bytes: usize) -> Option<String> {
-    let data = std::fs::read(path).ok()?;
-    let start = data.len().saturating_sub(max_bytes);
-    Some(String::from_utf8_lossy(&data[start..]).to_string())
+    let mut file = std::fs::File::open(path).ok()?;
+    let length = file.metadata().ok()?.len();
+    let start = length.saturating_sub(max_bytes as u64);
+    file.seek(SeekFrom::Start(start)).ok()?;
+    let mut data = Vec::with_capacity((length - start) as usize);
+    file.read_to_end(&mut data).ok()?;
+    Some(String::from_utf8_lossy(&data).to_string())
 }
 
 fn collect_diagnostic_text(app_dir: &Path) -> String {
