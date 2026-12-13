@@ -8,7 +8,7 @@
 ; na mesma pasta do executável instalado.
 
 #define MyAppName "Diver Down"
-#define MyAppVersion "0.1.20"
+#define MyAppVersion "0.1.21"
 #define MyAppPublisher "Diver Down contributors"
 #define MyAppExeName "diver-down.exe"
 
