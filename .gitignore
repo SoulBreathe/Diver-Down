@@ -2,6 +2,7 @@
 # Rust / Cargo
 # ------------------------------------------------------------------------------
 /target/
+/target-validation/
 **/*.rs.bk
 
 # Nota: O Cargo.lock DEVE ir para o GitHub em projetos de executáveis (binaries)

@@ -44,7 +44,7 @@ src/
   profiles.rs             Saved VPN profile management
   tunnel.rs               Lifecycle management (start/stop/restart) and health monitor
   singbox.rs              sing-box/wintun downloading, process spawning, and supervision
-  gui.rs                  User interface, elevation error fallbacks, and diagnostics
+  gui/                    Modular user interface, elevation error fallbacks, and diagnostics
   platform/
     mod.rs                Cross-platform abstraction
     windows.rs            UAC, Scheduled Tasks, and `route`/`netsh` interface detection

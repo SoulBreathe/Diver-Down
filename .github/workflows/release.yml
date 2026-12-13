@@ -59,7 +59,7 @@ jobs:
             - name: Prepare Windows EXE
               if: runner.os == 'Windows'
               shell: pwsh
-              run: Copy-Item target\${{ matrix.target }}\release\diver-down.exe diver-down-windows-amd64.exe
+              run: Copy-Item target\${{ matrix.target }}\release\diver-down.exe Diver-Down-Portable-Windows.exe
 
             - name: Package Linux (AppImage)
               if: runner.os == 'Linux'
@@ -77,14 +77,38 @@ jobs:
                   chmod +x packaging/appimage/build.sh
                   ./packaging/appimage/build.sh
 
-            - name: Upload to GitHub Releases
+            - name: Upload Windows artifacts to GitHub Releases
+              if: runner.os == 'Windows'
               uses: softprops/action-gh-release@v2
               with:
                   files: |
-                      diver-down-windows-amd64.exe
-                      target/installer/diver-down-setup.exe
+                      Diver-Down-Portable-Windows.exe
+                      target/installer/Diver-Down-Setup.exe
+                  body: |
+                      Baixe o arquivo adequado para o seu sistema:
+
+                      - **Windows:** `Diver-Down-Setup.exe` (instalador) ou `Diver-Down-Portable-Windows.exe` (portátil).
+                      - **Linux:** `.AppImage` ou `install.sh`.
+
+                      O changelog desta versão será anexado abaixo automaticamente.
+                  draft: false
+                  prerelease: false
+                  generate_release_notes: true
+
+            - name: Upload Linux artifacts to GitHub Releases
+              if: runner.os == 'Linux'
+              uses: softprops/action-gh-release@v2
+              with:
+                  files: |
                       packaging/appimage/*.AppImage
                       diver-down-linux-amd64.tar.gz
+                  body: |
+                      Baixe o arquivo adequado para o seu sistema:
+
+                      - **Windows:** `Diver-Down-Setup.exe` (instalador) ou `Diver-Down-Portable-Windows.exe` (portátil).
+                      - **Linux:** `.AppImage` ou `install.sh`.
+
+                      O changelog desta versão será anexado abaixo automaticamente.
                   draft: false
                   prerelease: false
                   generate_release_notes: true

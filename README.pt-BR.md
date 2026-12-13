@@ -44,7 +44,7 @@ src/
   profiles.rs             Gerenciamento de perfis VPN salvos
   tunnel.rs               Ciclo de vida do túnel e monitoramento de saúde da rede
   singbox.rs              Download, execução e supervisão do processo sing-box
-  gui.rs                  Interface gráfica e painel de diagnósticos
+  gui/                    Interface gráfica modular e painel de diagnósticos
   platform/
     mod.rs                Abstração multiplataforma
     windows.rs            UAC, Tarefas Agendadas e detecção de interface via `route`/`netsh`
