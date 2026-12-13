@@ -272,21 +272,19 @@ pub fn build_singbox_config(
         "final": "direct",
     });
 
-    let mut tun_inbound = json!({
+    let tun_inbound = json!({
         "type": "tun",
         "tag": "tun-in",
         "address": tun_addresses,
         "mtu": 1400,
         "auto_route": true,
         "route_address": tun_route_addresses,
+        "interface_name": "diver-down",
         // Mantém o roteamento dividido entre Discord e o restante do sistema.
         "strict_route": false,
         "stack": "system",
         "route_exclude_address": route_exclude_address,
     });
-    if cfg!(target_os = "linux") {
-        tun_inbound["interface_name"] = json!("diver-down");
-    }
 
     let config = json!({
         "log": {
@@ -313,6 +311,11 @@ pub fn build_singbox_config(
         "inbounds": [tun_inbound],
         "outbounds": [direct_outbound],
         "route": route,
+        "experimental": {
+            "clash_api": {
+                "external_controller": "127.0.0.1:19090"
+            }
+        }
     });
 
     Ok(config)

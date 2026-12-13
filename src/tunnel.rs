@@ -24,6 +24,16 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
     }
     let text = std::fs::read_to_string(&config_path)?;
     let mut cfg: serde_json::Value = serde_json::from_str(&text)?;
+
+    // Migra configurações antigas para nomes e API necessários à telemetria.
+    if let Some(tun) = cfg["inbounds"]
+        .as_array_mut()
+        .and_then(|inbounds| inbounds.iter_mut().find(|inbound| inbound["type"] == "tun"))
+    {
+        tun["interface_name"] = serde_json::json!("diver-down");
+    }
+    cfg["experimental"]["clash_api"]["external_controller"] = serde_json::json!("127.0.0.1:19090");
+
     if let Some(iface) = platform::default_interface()
         && let Some(direct) = cfg["outbounds"]
             .as_array_mut()

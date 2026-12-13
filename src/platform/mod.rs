@@ -188,6 +188,19 @@ pub fn firewall_likely_blocks_tun() -> bool {
     linux::firewall_likely_blocks_tun()
 }
 
+/// Retorna os contadores de tráfego da interface TUN, quando a plataforma os fornece.
+pub fn tun_network_counters(interface: Option<&str>) -> Option<(u64, u64)> {
+    #[cfg(target_os = "windows")]
+    {
+        windows::tun_network_counters(interface)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = interface;
+        None
+    }
+}
+
 /// Retorna a interface que atende a rota padrão atual.
 pub fn default_interface() -> Option<String> {
     imp_default_interface()

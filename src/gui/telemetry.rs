@@ -1,5 +1,5 @@
-use crate::{config, singbox};
-use std::net::{TcpStream, ToSocketAddrs};
+use crate::{config, platform, singbox};
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -73,23 +73,28 @@ fn worker_loop(app_dir: PathBuf, shared: Arc<Mutex<TelemetryData>>, stop: Arc<At
 
         // 1. Tráfego filtrado pela interface TUN configurada
         networks.refresh(true);
-        let (received, transmitted) = networks
-            .iter()
-            .filter(|(name, _)| {
-                configured_tun.as_deref().map_or_else(
-                    || {
-                        let lower = name.to_ascii_lowercase();
-                        lower.contains("tun")
-                            || lower.contains("singbox")
-                            || lower.contains("sing-box")
-                            || lower.contains("wg")
-                    },
-                    |exact| name.as_str() == exact,
-                )
-            })
-            .fold((0u64, 0u64), |(rx, tx), (_, net)| {
-                (rx + net.received(), tx + net.transmitted())
+        let interface_counters =
+            platform::tun_network_counters(configured_tun.as_deref()).or_else(|| {
+                let counters = networks
+                    .iter()
+                    .filter(|(name, _)| {
+                        configured_tun.as_deref().map_or_else(
+                            || {
+                                let lower = name.to_ascii_lowercase();
+                                lower.contains("tun")
+                                    || lower.contains("singbox")
+                                    || lower.contains("sing-box")
+                                    || lower.contains("wg")
+                            },
+                            |exact| name.as_str() == exact,
+                        )
+                    })
+                    .fold((0u64, 0u64), |(rx, tx), (_, net)| {
+                        (rx + net.received(), tx + net.transmitted())
+                    });
+                Some(counters)
             });
+        let (received, transmitted) = interface_counters.unwrap_or((0, 0));
 
         let now = Instant::now();
         let (mut down_rate, mut up_rate) = (0.0, 0.0);
@@ -183,19 +188,13 @@ fn read_singbox_tun_info(app_dir: &Path) -> (Option<String>, Option<String>) {
     (tun_name, endpoint)
 }
 
-fn measure_endpoint_latency(endpoint: &str) -> Option<u128> {
-    let target = if endpoint.contains(':') {
-        endpoint.to_string()
-    } else {
-        format!("{endpoint}:51820")
-    };
-
-    let sock_addr = target.to_socket_addrs().ok()?.next()?;
-    let started = Instant::now();
-
-    if TcpStream::connect_timeout(&sock_addr, Duration::from_millis(900)).is_ok() {
-        Some(started.elapsed().as_millis())
-    } else {
-        None
-    }
+fn measure_endpoint_latency(_endpoint: &str) -> Option<u128> {
+    let response = ureq::get(
+        "http://127.0.0.1:19090/proxies/vpn/delay?url=https://discord.com/api/v10/gateway&timeout=2500",
+    )
+    .call()
+    .ok()?;
+    let body = response.into_body().read_to_string().ok()?;
+    let json: serde_json::Value = serde_json::from_str(&body).ok()?;
+    json.get("delay")?.as_u64().map(u128::from)
 }

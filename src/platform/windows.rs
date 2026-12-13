@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::UI::Shell::ShellExecuteW;
@@ -66,6 +67,45 @@ pub fn relaunch_elevated() -> Result<()> {
     Ok(())
 }
 
+/// Lê os contadores da interface TUN sem filtrar interfaces virtuais.
+pub fn tun_network_counters(interface: Option<&str>) -> Option<(u64, u64)> {
+    let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
+    let result = unsafe { GetIfTable2(&mut table) };
+    if result.is_err() || table.is_null() {
+        return None;
+    }
+
+    let counters = unsafe {
+        let table_ref = &*table;
+        let rows =
+            std::slice::from_raw_parts(table_ref.Table.as_ptr(), table_ref.NumEntries as usize);
+        rows.iter().find_map(|row| {
+            let end = row
+                .Alias
+                .iter()
+                .position(|value| *value == 0)
+                .unwrap_or(row.Alias.len());
+            let name = String::from_utf16(&row.Alias[..end]).ok()?;
+            let lower = name.to_ascii_lowercase();
+            let matches = interface.map_or_else(
+                || {
+                    lower.contains("tun")
+                        || lower.contains("singbox")
+                        || lower.contains("sing-box")
+                        || lower.contains("wintun")
+                        || lower.contains("wireguard")
+                        || lower.contains("wg")
+                },
+                |expected| name == expected,
+            );
+            matches.then_some((row.InOctets, row.OutOctets))
+        })
+    };
+
+    unsafe { FreeMibTable(table.cast()) };
+    counters
+}
+
 /// Encontra a interface da rota IPv4 padrão sem abrir o PowerShell.
 ///
 /// Esta função é chamada periodicamente pela GUI e pelo monitor do túnel.
@@ -121,8 +161,8 @@ pub fn secure_file(path: &Path) -> std::io::Result<()> {
         .args([
             "/inheritance:r",
             "/grant:r",
-            "Administrators:(F)",
-            "SYSTEM:(F)",
+            "*S-1-5-32-544:(F)",
+            "*S-1-5-18:(F)",
         ])
         .status()?;
     if status.success() {
@@ -144,8 +184,8 @@ pub fn secure_directory(path: &Path) -> std::io::Result<()> {
         .args([
             "/inheritance:r",
             "/grant:r",
-            "Administrators:(OI)(CI)F",
-            "SYSTEM:(OI)(CI)F",
+            "*S-1-5-32-544:(OI)(CI)F",
+            "*S-1-5-18:(OI)(CI)F",
         ])
         .status()?;
     if status.success() {
