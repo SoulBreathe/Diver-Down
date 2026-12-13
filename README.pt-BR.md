@@ -7,138 +7,155 @@
 
 ---
 
-O Diver Down é um aplicativo leve e multiplataforma que roteia **apenas o tráfego do Discord** (chat, login, voz, vídeo e compartilhamento de tela) através de uma VPN WireGuard, mantendo o restante do seu sistema na conexão normal. Desenvolvido nativamente em Rust para Windows e Linux, possui uma interface gráfica unificada utilizando [egui](https://github.com/emilk/egui).
+# Diver Down
 
-Sem configurações de proxy, sem extensões de navegador e sem a necessidade de rotear todo o seu PC por uma VPN. Apenas o Discord, em um túnel isolado.
-
-> **Sobre o nome:** Diver Down é um Stand de _JoJo's Bizarre Adventure: Stone Ocean_ capaz de esconder coisas dentro de objetos sólidos. É uma metáfora para um app que esconde os pacotes do Discord dentro de um túnel WireGuard enquanto o resto do sistema opera normalmente. (Sem afiliação com Hirohiko Araki ou Shueisha).
+O Diver Down é um aplicativo desktop leve, desenvolvido em Rust para Windows e Linux, que roteia **apenas o tráfego selecionado da família Discord** por uma VPN WireGuard usando sing-box. O restante do sistema continua usando a conexão normal. A interface gráfica é construída com [egui](https://github.com/emilk/egui).
 
 ## Por que usar?
 
-Uma VPN tradicional roteia todo o tráfego da sua rede por um único servidor. Isso é um exagero (e muitas vezes mais lento) se o seu único objetivo é contornar um bloqueio regional, evitar limites de taxa ou mascarar seu IP para chamadas de voz no Discord. O Diver Down cria um adaptador de rede virtual e garante que **apenas** os pacotes do Discord passem por ele. Seu navegador, jogos e downloads continuam usando a sua conexão normal.
+Uma VPN de túnel completo encaminha todos os aplicativos pela VPN. O Diver Down cria um adaptador TUN e aplica split-tunnel por processo, mantendo navegador, jogos, downloads e outros aplicativos na conexão normal enquanto o tráfego do Discord usa o WireGuard.
+
+## Clientes suportados
+
+O filtro de processos reconhece:
+
+- **Discord:** Stable, Canary, PTB, Development e Discord Phoenix.
+- **Equibop.**
+- **Vencord** e **Equicord** quando usam um processo próprio ou um processo do Discord.
+- **Vesktop.**
+
+A ação **Abrir Discord** / **Abrir Equibop** primeiro encerra somente as instâncias antigas do cliente selecionado, aguarda brevemente a liberação dos locks do Electron/Phoenix e então inicia o cliente novamente. Isso garante que o novo processo seja criado depois que o túnel estiver pronto. Abrir o Discord nunca encerra o Equibop, e abrir o Equibop nunca encerra o Discord.
 
 ## Como funciona
 
-O app utiliza o [sing-box](https://github.com/SagerNet/sing-box) para criar um adaptador TUN ligado ao seu túnel WireGuard. O tráfego é roteado **pelo nome do processo**. No Linux, o modo `stack=system` pode fazer o tráfego de outros aplicativos aparecer passando pela interface TUN para ser classificado; isso não significa que ele esteja saindo pelo WireGuard. Apenas os processos selecionados usam o outbound `vpn`; o restante usa `direct` vinculado à interface física. Diferente de uma simples flag `--proxy-server` (que afeta apenas TCP), isso garante que o tráfego UDP (voz e vídeo) também seja capturado corretamente.
+O aplicativo gera uma configuração do sing-box a partir de um arquivo `.conf` do WireGuard. A interface TUN se chama `diver-down` nos dois sistemas operacionais. As regras de roteamento selecionam os processos dos clientes para o outbound WireGuard `vpn`; o restante usa o outbound `direct` vinculado à interface física ativa.
 
-No Linux, o app busca pelos processos `Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop` e `vesktop` (cobrindo pacotes oficiais, Flatpaks, Snaps e alternativas populares). Como a captura de tráfego por processo exige privilégios de administrador, o app solicita elevação via UAC no Windows e `pkexec` (ou `sudo`) no Linux.
+A API local compatível com Clash fica restrita a `127.0.0.1:19090`. O worker de telemetria a utiliza para solicitar medições reais de latência pelo outbound `vpn` do sing-box. O aplicativo também valida com SHA-256 os arquivos baixados do sing-box e do Wintun antes da instalação.
 
-> **Nota:** As regras detalhadas do `config.json` gerado pelo app estão documentadas diretamente em `src/config.rs`.
+A criação do adaptador TUN e a alteração de rotas exigem elevação. O Windows usa UAC; o Linux usa `pkexec` e um fallback seguro para `sudo` com argumentos separados. No Linux, os clientes são relançados como o usuário da sessão gráfica.
 
-## Recursos Principais
+## Recursos
 
-- **Túnel exclusivo para o Discord:** Captura todo o tráfego do aplicativo, incluindo chamadas de voz e vídeo (UDP).
-- **Base de Código Unificada:** A mesma interface, lógica de túnel e formato de configuração rodam de forma idêntica no Windows e no Linux.
-- **Auto-Recuperação:** Verifica a conectividade após conectar. Se o túnel derrubar sua internet, o app desfaz as mudanças automaticamente. Um monitor em segundo plano reinicia a VPN caso a conexão caia posteriormente.
-- **Gerenciamento de Perfis:** Importe arquivos `.conf` uma vez e alterne facilmente entre servidores VPN através de um menu.
-- **Tratamento de Elevação Seguro:** Se o `pkexec` ou UAC falhar, o app exibe erros claros e comandos de correção específicos para a sua distribuição Linux, em vez de falhar silenciosamente.
-- **Diagnósticos Integrados:** Visualize a interface de rede ativa, o status do agente polkit e os logs ao vivo diretamente no app, com botões para copiar e exportar.
-- **Inicialização Automática (Autostart):** Pode rodar em segundo plano na inicialização do sistema através de uma Tarefa Agendada (Windows) ou serviço `systemd` (Linux), aguardando conectividade real antes de ativar a VPN.
+- **Split-tunnel do Discord:** Inclui voz, vídeo, compartilhamento de tela e tráfego UDP.
+- **Suporte ao Discord Phoenix:** Detecção de processos e abertura por atualizador ou instalação independente no Windows e Linux.
+- **Reinício do cliente antes da abertura:** Evita que um cliente iniciado durante o boot permaneça fora do roteamento pretendido pelo túnel.
+- **Perfis:** Importe configurações WireGuard e alterne entre perfis VPN salvos.
+- **Telemetria em tempo real:** Duração, taxas de download/upload pela interface TUN, alvo/PIDs ativos, endpoint WireGuard e latência medida pelo túnel.
+- **Diagnósticos:** Logs recolhíveis em tempo real com ações para copiar e exportar.
+- **Bandeja do sistema:** Fechar a janela a oculta em vez de sair. Clique esquerdo ou duplo clique esquerdo restaura e foca a janela; clique direito abre o menu da bandeja.
+- **Auto-recuperação:** Verificações de conectividade e monitor em segundo plano reiniciam ou desfazem o túnel quando necessário.
+- **Inicialização automática:** Tarefa Agendada no Windows ou integração com systemd no Linux.
+- **Arquivos protegidos:** Configuração e perfis usam contas de administrador/SYSTEM no Windows e permissões Unix restritas no Linux.
 
-## Estrutura do Projeto
+## Artefatos da release
 
-```text
-src/
-  main.rs                 Ponto de entrada: elevação, modo headless e interface
-  config.rs               Leitura de .conf e geração do config.json do sing-box
-  profiles.rs             Gerenciamento de perfis VPN salvos
-  tunnel.rs               Ciclo de vida do túnel e monitoramento de saúde da rede
-  singbox.rs              Download, execução e supervisão do processo sing-box
-  gui/                    Interface gráfica modular e painel de diagnósticos
-  platform/
-    mod.rs                Abstração multiplataforma
-    windows.rs            UAC, Tarefas Agendadas e detecção de interface via `route`/`netsh`
-    linux.rs              Elevação via pkexec/sudo, systemd e detecção via `ip route`
-packaging/
-  linux/                  Arquivo .desktop base
-  aur/PKGBUILD            Script de build para Arch Linux
-  flatpak/                Esqueleto de manifesto Flatpak
-  appimage/build.sh       Script de build para AppImage
-  windows/*.iss           Script do instalador Inno Setup
-```
+Baixe o arquivo adequado na página de releases do GitHub:
 
-## Compilando
+- **Instalador Windows:** `Diver-Down-Setup.exe`
+- **Executável portátil Windows:** `Diver-Down-Portable-Windows.exe`
+- **AppImage Linux:** `Diver-Down-Linux.AppImage`
+- **Arquivo Linux:** `diver-down-linux-amd64.tar.gz`
 
-Requer uma toolchain Rust estável atualizada.
+O instalador Windows registra o aplicativo e pode criar atalhos no Menu Iniciar e na Área de Trabalho. A desinstalação pelo Painel de Controle ou pelas Configurações do Windows também encerra o aplicativo e remove binários baixados em runtime, perfis, logs, diagnósticos e arquivos de configuração.
 
-```sh
-# Linux (Nativo)
-cargo build --release
-
-# Windows
-cargo build --release
-
-# Cross-compilando para Windows a partir do Linux:
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-```
-
-> **Nota sobre o Windows:** As interações com a API Win32 em `src/platform/windows.rs` precisam ser validadas em hardware Windows real antes de uma release oficial.
-
-No Linux, a compilação exige os headers de desenvolvimento GTK/X11/Wayland para a interface. No Debian/Ubuntu: `sudo apt install libgtk-3-dev libxcb1-dev libxkbcommon-dev`.
-
-## Rodando
+## Instalação e uso
 
 ### Windows
 
-Para uma instalação organizada, gere o executável e compile o instalador com o Inno Setup:
+Baixe `Diver-Down-Setup.exe` na página da release e execute-o aceitando o UAC normal. O arquivo portátil pode ser executado diretamente quando não for desejada uma instalação.
+
+O aplicativo armazena os arquivos de runtime ao lado do executável instalado, normalmente em `C:\Program Files\Diver Down`.
+
+Para gerar o instalador localmente:
 
 ```powershell
-cargo build --release
+cargo build --release --locked
 iscc packaging\windows\diver-down.iss
 ```
 
-O instalador será gerado em `target/installer/diver-down-setup.exe` e instalará o aplicativo em `C:\Program Files\Diver Down`. Ele também pode criar atalhos no Menu Iniciar e na Área de Trabalho.
-
-O aplicativo mantém o `sing-box`, `wintun.dll`, configurações, perfis e logs dentro da pasta instalada. Como a pasta fica em `Program Files`, o aplicativo solicita elevação pelo UAC antes de criar ou atualizar esses arquivos.
-
-Não execute o `diver-down.exe` diretamente da pasta de downloads se quiser uma instalação organizada; use o instalador.
-
 ### Linux
 
-```sh
-./diver-down
-```
-
-Na primeira execução, o app solicitará privilégios de administrador (`pkexec` ou `sudo`) para criar a interface virtual TUN.
-
-Para instalar um binário local ou o release Linux em `~/.local/bin`:
+Execute o AppImage diretamente ou instale o arquivo da release com o script incluído:
 
 ```sh
-./packaging/linux/install.sh target/release/diver-down
+chmod +x Diver-Down-Linux.AppImage
+./Diver-Down-Linux.AppImage
+
+./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
 ```
 
-Para instalar globalmente em `/usr/local/bin`:
+Para instalar globalmente:
 
 ```sh
-sudo ./packaging/linux/install.sh --system target/release/diver-down
+sudo ./packaging/linux/install.sh --system diver-down-linux-amd64.tar.gz
 ```
 
-Remova a instalação de usuário com:
+Remova uma instalação de usuário com:
 
 ```sh
 ./packaging/linux/install.sh --uninstall
 ```
 
-1. Clique em **Select VPN config file & Install**.
-2. Escolha um arquivo `.conf` do WireGuard fornecido pela sua VPN.
-3. O app baixará o `sing-box` (e o `wintun` no Windows), configurará as rotas e iniciará o túnel.
+Na primeira configuração, selecione um arquivo `.conf` do WireGuard. O Diver Down baixa o sing-box, cria a configuração TUN e inicia o túnel depois que a elevação é concluída. Os dados de runtime do Linux ficam em `~/.local/share/diver-down`.
 
-Todo o estado da aplicação (binários, configurações, perfis e logs) fica salvo na mesma pasta do executável no Windows, ou em `~/.local/share/diver-down` no Linux.
+## Compilação a partir do código
 
-## Limitações Conhecidas
+É necessária uma toolchain Rust estável atualizada e as bibliotecas nativas GTK/X11/Wayland exigidas pelo `eframe` e pelo seletor de arquivos. No Debian/Ubuntu:
 
-- **Todas as instâncias do Discord são tuneladas:** Como a rota é baseada no nome do processo, qualquer Discord aberto passará pela VPN.
-- **A TUN pode aparecer no caminho de outros aplicativos no Linux:** Com `auto_route` e `stack=system`, o kernel encaminha o tráfego pela TUN para o sing-box classificar. Aplicativos não selecionados devem sair pelo outbound direto, não pelo WireGuard.
-- **Requer Root/Admin:** Alterar rotas do sistema obrigatoriamente exige elevação de privilégios.
-- **Falso Positivo em Antivírus:** Softwares de segurança corporativa podem sinalizar o app por tentar criar adaptadores virtuais de rede silenciosamente.
-- **Limite do Snap/Flatpak no Linux:** O kernel do Linux limita o campo `comm` a 15 caracteres. O nome `DiscordDevelopment` vira `DiscordDevelopm`, o que pode causar falhas na identificação desta versão específica.
-- **Bandeja do sistema:** Fechar a janela minimiza o app para a bandeja; use o menu da bandeja para reabrir ou sair.
-- **Sem Assinatura (Windows):** O executável do Windows ainda não possui certificado, o que ativará o alerta do SmartScreen.
+```sh
+sudo apt install libgtk-3-dev libxcb1-dev libxkbcommon-dev
+cargo build --release --locked
+```
+
+A compilação no Windows exige a toolchain Windows. O Inno Setup só é necessário para gerar o instalador.
+
+## Estrutura do projeto
+
+```text
+src/
+  main.rs                 Ponto de entrada, elevação, modo headless e GUI
+  config.rs               Leitura WireGuard e geração da configuração sing-box
+  profiles.rs             Gerenciamento dos perfis VPN salvos
+  tunnel.rs               Ciclo de vida, migração e monitor de saúde do túnel
+  singbox.rs              Download, validação SHA-256 e supervisão do processo
+  gui/
+    mod.rs                Aplicação eframe principal e seção de diagnósticos
+    state.rs              Estado da aplicação e textura do ícone
+    telemetry.rs          Telemetria TUN, processos, endpoint e latência
+    theme.rs              Cores e configuração visual do egui
+    tray.rs               Ícone, thread de eventos e ações da bandeja
+    workers.rs            Workers de instalação e perfis
+    diagnostics.rs        Coleta, destaque e exportação de logs
+    widgets/
+      mod.rs              Módulos dos widgets de UI
+      config.rs            Controles de perfil e inicialização automática
+      header.rs            Cabeçalho, ícone oficial e split-button de clientes
+      status.rs            Cartões do túnel, métricas e telemetria
+      toggle.rs            Widget de alternância personalizado
+  platform/
+    mod.rs                Abstração multiplataforma
+    windows.rs            UAC, ACLs, clientes, tarefas agendadas e APIs de rede
+    linux.rs              pkexec/sudo, systemd, clientes e rotas
+packaging/
+  linux/                  Arquivo desktop, ícone e script de instalação
+  aur/PKGBUILD            Definição do pacote Arch Linux
+  flatpak/                Esqueleto do manifesto Flatpak
+  appimage/build.sh       Script de geração do AppImage
+  windows/*.iss           Script do instalador Inno Setup
+assets/icon.ico           Ícone Windows multi-resolução do executável
+```
+
+## Limitações conhecidas
+
+- O roteamento é baseado no nome do processo; todas as instâncias correspondentes de um cliente são selecionadas.
+- No Linux, `stack=system` pode fazer tráfego não selecionado aparecer na TUN durante a classificação antes de sair pelo outbound `direct`.
+- A API Clash local fica somente no loopback, mas não possui `secret`; outro processo local pode consultar ou alterar a API exposta. Uma colisão na porta `127.0.0.1:19090` pode impedir o sing-box de iniciar.
+- O executável Windows ainda não possui assinatura de código, portanto o SmartScreen pode exibir um alerta.
+- Alguns ambientes Flatpak/Snap truncam nomes de processos Linux no limite de 15 caracteres do campo `comm` do kernel.
 
 ## Contribuindo
 
-Issues e PRs são muito bem-vindos. Testes e melhorias do módulo `src/platform/windows.rs` em um ambiente Windows real são especialmente valorizados.
+Issues e pull requests são bem-vindos. Alterações que afetem APIs Windows, roteamento por processo ou limites de privilégio devem ser testadas em sessões reais de Windows e Linux.
 
 ## Licença
 

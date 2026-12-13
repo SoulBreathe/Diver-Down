@@ -7,94 +7,87 @@
 
 ---
 
-Diver Down is a lightweight, cross-platform application that routes **only Discord traffic** (chat, login, voice, video, and screen share) through a WireGuard VPN, leaving the rest of your system's connection untouched. Built natively in Rust for Windows and Linux, it features a unified GUI powered by [egui](https://github.com/emilk/egui).
+# Diver Down
 
-No proxy settings, no browser extensions, and no need to route your entire PC through a VPN. Just Discord, split-tunneled.
+Diver Down is a lightweight Rust desktop application for Windows and Linux that routes **only selected Discord-family traffic** through a WireGuard VPN powered by sing-box. The rest of the system keeps using the normal network connection. The GUI is built with [egui](https://github.com/emilk/egui).
 
-> **About the name:** Diver Down is a Stand from _JoJo's Bizarre Adventure: Stone Ocean_ capable of hiding things inside solid objects. It's a fitting metaphor for an app that hides Discord packets inside a WireGuard tunnel while the rest of the system operates normally. (Not affiliated with Hirohiko Araki or Shueisha).
+## Why use it?
 
-## Why this exists
+A full-tunnel VPN routes every application through the VPN. Diver Down instead creates a TUN adapter and applies process-based split tunneling, keeping browsers, games, downloads, and other applications on the normal connection while Discord traffic uses WireGuard.
 
-A full-tunnel VPN routes all your network traffic through a single server. This is often overkill—and slower—if your only goal is to bypass a geo-restriction, avoid a rate limit, or mask your IP for voice calls on Discord. Diver Down creates a virtual network adapter and strictly routes only Discord's packets through it. Your browser, games, and downloads keep using your normal internet connection.
+## Supported clients
+
+The process matcher recognizes:
+
+- **Discord:** Stable, Canary, PTB, Development, and Discord Phoenix.
+- **Equibop.**
+- **Vencord** and **Equicord** installations that expose their own process name or use a Discord process.
+- **Vesktop.**
+
+The **Open Discord** / **Open Equibop** action first terminates older instances of the selected client only, waits briefly for Electron/Phoenix locks to be released, and then starts the client again. This ensures the new process is created after the tunnel is ready. Opening Discord never terminates Equibop, and opening Equibop never terminates Discord.
 
 ## How it works
 
-The app uses [sing-box](https://github.com/SagerNet/sing-box) to create a TUN adapter backed by your WireGuard tunnel. Traffic is matched and routed **by process name**. On Linux, `stack=system` may make other applications appear to traverse the TUN while sing-box classifies them; that does not mean they use the WireGuard outbound. Only selected processes use `vpn`; the rest use `direct` bound to the physical interface. Unlike a simple `--proxy-server` flag (which only handles TCP), this ensures that UDP traffic like voice, video, and screen sharing is properly tunneled.
+The application generates a sing-box configuration from a WireGuard `.conf` file. The TUN interface is named `diver-down` on both operating systems. Routing rules select client processes for the `vpn` WireGuard outbound; other traffic uses the `direct` outbound bound to the active physical interface.
 
-On Linux, the app looks for `Discord`, `DiscordCanary`, `DiscordPTB`, `DiscordDevelopment`, `equibop`, and `vesktop` (covering official builds, Flatpaks, Snaps, and popular alternatives). Because capturing traffic by process name requires elevated privileges, Diver Down requests UAC on Windows and `pkexec` (or `sudo`) on Linux.
+The local Clash-compatible API is restricted to `127.0.0.1:19090`. It is used by the telemetry worker to request real delay measurements through the sing-box `vpn` outbound. The application also verifies downloaded sing-box and Wintun archives with SHA-256 before installation.
 
-> **Note:** The generated `config.json` and the technical reasoning behind its rules are documented in `src/config.rs`.
+Creating the TUN adapter and changing routes requires elevation. Windows uses UAC; Linux uses `pkexec` and a safe argument-based `sudo` fallback. Client processes are relaunched as the graphical session user on Linux.
 
 ## Features
 
-- **Discord-only split tunnel:** Captures all Discord traffic, including UDP voice/video.
-- **Unified Codebase:** The exact same GUI, tunneling logic, and configuration format on Windows and Linux.
-- **Self-Healing:** Verifies real connectivity after dialing. If the tunnel breaks your internet, it automatically rolls back. A background monitor restarts the tunnel if it drops later.
-- **Profile Management:** Import `.conf` files once and seamlessly switch between VPN servers from a dropdown.
-- **Reliable Elevation:** If `pkexec` or UAC fails, the app provides clear error messages and distro-specific installation commands instead of failing silently.
-- **In-App Diagnostics:** View your active network interface, polkit agent status, and live logs directly in the app. Includes quick copy/export buttons.
-- **Autostart Support:** Can be configured to run headless at boot via a Scheduled Task (Windows) or a `systemd` service (Linux), waiting for actual network connectivity before dialing.
+- **Discord split tunnel:** Includes voice, video, screen sharing, and UDP traffic.
+- **Discord Phoenix support:** Process detection and standalone/update-based launching on Windows and Linux.
+- **Client restart before launch:** Prevents a client started during system boot from bypassing the intended tunnel routing.
+- **Profiles:** Import WireGuard configurations once and switch saved VPN profiles.
+- **Live telemetry:** Duration, download/upload rates from the TUN interface, active target/PIDs, WireGuard endpoint, and latency measured through the tunnel.
+- **Diagnostics:** Collapsible live logs with copy and export actions.
+- **System tray:** Closing the window hides it instead of exiting. A left click or double left click restores and focuses the window; the right click opens the tray menu.
+- **Self-healing tunnel:** Connectivity checks and a background health monitor restart or roll back the tunnel when necessary.
+- **Autostart:** Scheduled Task on Windows or systemd integration on Linux.
+- **Secure files:** Configuration and profile files are restricted to the appropriate administrator/system accounts on Windows and to restrictive Unix permissions on Linux.
 
-## Project Layout
+## Release artifacts
 
-```text
-src/
-  main.rs                 Entry point: elevation, headless mode, GUI launch
-  config.rs               WireGuard .conf parsing and sing-box config.json generation
-  profiles.rs             Saved VPN profile management
-  tunnel.rs               Lifecycle management (start/stop/restart) and health monitor
-  singbox.rs              sing-box/wintun downloading, process spawning, and supervision
-  gui/                    Modular user interface, elevation error fallbacks, and diagnostics
-  platform/
-    mod.rs                Cross-platform abstraction
-    windows.rs            UAC, Scheduled Tasks, and `route`/`netsh` interface detection
-    linux.rs              pkexec/sudo elevation, systemd service, and `ip route` detection
-packaging/
-  linux/                  .desktop file used by Linux packages
-  aur/PKGBUILD            Arch Linux package builder
-  flatpak/                Flatpak manifest skeleton
-  appimage/build.sh       AppImage build script
-  windows/*.iss           Inno Setup installer script
+Download the appropriate file from GitHub Releases:
+
+- **Windows installer:** `Diver-Down-Setup.exe`
+- **Windows portable build:** `Diver-Down-Portable-Windows.exe`
+- **Linux AppImage:** `Diver-Down-Linux.AppImage`
+- **Linux archive:** `diver-down-linux-amd64.tar.gz`
+
+The Windows installer registers the application and can create Start Menu/Desktop shortcuts. It also performs clean uninstall through Windows Control Panel or Settings, terminating the application and removing downloaded runtime binaries, profiles, logs, diagnostics, and configuration files.
+
+## Installation and use
+
+### Windows
+
+For a packaged installation, download `Diver-Down-Setup.exe` from the release page and run it with the normal UAC prompt. The portable file can be run directly when an installation is not desired.
+
+The application stores its runtime files next to the installed executable, normally under `C:\Program Files\Diver Down`.
+
+To build the installer locally:
+
+```powershell
+cargo build --release --locked
+iscc packaging\windows\diver-down.iss
 ```
 
-## Building
+### Linux
 
-Requires a stable Rust toolchain.
-
-```sh
-# Linux (native)
-cargo build --release
-
-# Windows
-cargo build --release
-
-# Cross-compiling for Windows from Linux:
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-```
-
-> **Windows Testing Note:** The Win32 API interactions in `src/platform/windows.rs` need to be smoke-tested on actual Windows hardware before a production release.
-
-Linux builds require standard GTK/X11/Wayland development headers for the native file picker. On Debian/Ubuntu: `sudo apt install libgtk-3-dev libxcb1-dev libxkbcommon-dev`.
-
-## Running
+Run the AppImage directly, or install the release archive with the included script:
 
 ```sh
-./diver-down
-```
+chmod +x Diver-Down-Linux.AppImage
+./Diver-Down-Linux.AppImage
 
-On its first run, the app will request elevated privileges (UAC on Windows, `pkexec` on Linux) to create the TUN adapter.
-
-To install a local binary into `~/.local/bin`:
-
-```sh
-./packaging/linux/install.sh target/release/diver-down
+./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
 ```
 
 For a system-wide installation:
 
 ```sh
-sudo ./packaging/linux/install.sh --system target/release/diver-down
+sudo ./packaging/linux/install.sh --system diver-down-linux-amd64.tar.gz
 ```
 
 Remove a user installation with:
@@ -103,25 +96,66 @@ Remove a user installation with:
 ./packaging/linux/install.sh --uninstall
 ```
 
-1. Click **Select VPN config file & Install**.
-2. Pick a WireGuard `.conf` file.
-3. The app downloads `sing-box` (and `wintun` on Windows), builds the configuration, and starts the tunnel.
+On first setup, select a WireGuard `.conf` file. Diver Down downloads sing-box, creates the TUN configuration, and starts the tunnel after elevation succeeds. Linux runtime data is stored under `~/.local/share/diver-down`.
 
-All state (binaries, configs, profiles, logs) is stored next to the executable on Windows, and in `~/.local/share/diver-down` on Linux.
+## Building from source
 
-## Known Limitations
+Requires a current stable Rust toolchain and the native GTK/X11/Wayland development libraries required by `eframe` and the file picker. On Debian/Ubuntu:
 
-- **All Discord instances are tunneled:** Routing is done by process name, so if the tunnel is running, all open Discord windows are routed through it.
-- **The Linux TUN may appear in other applications' route path:** With `auto_route` and `stack=system`, the kernel sends traffic through TUN for classification. Non-selected applications should leave through the direct outbound, not WireGuard.
-- **Requires Root/Admin:** Process-based traffic routing fundamentally requires elevated privileges on both OSes.
-- **Endpoint Security:** Corporate endpoint protection software may flag a self-elevating app creating virtual network adapters.
-- **Flatpak/Snap limit on Linux:** The Linux kernel limits the `comm` field to 15 characters. `DiscordDevelopment` is truncated to `DiscordDevelopm`, which may cause matching issues for that specific channel.
-- **System tray:** Closing the window hides the app in the system tray; use the tray menu to reopen or quit.
-- **No SmartScreen Signature:** The Windows executable is currently unsigned.
+```sh
+sudo apt install libgtk-3-dev libxcb1-dev libxkbcommon-dev
+cargo build --release --locked
+```
+
+Windows builds require the Windows toolchain. The Inno Setup compiler is required only when producing the installer.
+
+## Project layout
+
+```text
+src/
+  main.rs                 Entry point, elevation, headless mode, and GUI launch
+  config.rs               WireGuard parsing and sing-box config generation
+  profiles.rs             Saved VPN profile management
+  tunnel.rs               Tunnel lifecycle, migration, and health monitor
+  singbox.rs              Download, SHA-256 verification, and process supervision
+  gui/
+    mod.rs                Main eframe application and diagnostics section
+    state.rs              Application state and icon texture
+    telemetry.rs          Background TUN, process, endpoint, and latency telemetry
+    theme.rs              Colors and egui visual configuration
+    tray.rs               Tray icon, event thread, and menu actions
+    workers.rs            Background install/profile workers
+    diagnostics.rs        Log collection, highlighting, and export
+    widgets/
+      mod.rs              UI widget modules
+      config.rs            Profile and autostart controls
+      header.rs            Header, official icon, and client split button
+      status.rs            Tunnel, metrics, and telemetry cards
+      toggle.rs            Custom toggle widget
+  platform/
+    mod.rs                Cross-platform abstraction
+    windows.rs            UAC, ACLs, clients, scheduled tasks, and network APIs
+    linux.rs              pkexec/sudo, systemd, clients, and route discovery
+packaging/
+  linux/                  Desktop entry, icon, and installation script
+  aur/PKGBUILD            Arch Linux package definition
+  flatpak/                Flatpak manifest skeleton
+  appimage/build.sh       AppImage build script
+  windows/*.iss           Inno Setup installer script
+assets/icon.ico           Windows multi-resolution executable icon
+```
+
+## Known limitations
+
+- Routing is based on process names; every matching instance of a client is selected.
+- On Linux, `stack=system` can make non-selected traffic appear on the TUN during classification before it is sent through `direct`.
+- The local Clash API is loopback-only but has no secret, so another local process could query or modify its exposed API. A port collision on `127.0.0.1:19090` can prevent sing-box from starting.
+- The Windows executable is not code-signed, so SmartScreen may show a warning.
+- Some Flatpak/Snap environments truncate Linux process names to the kernel `comm` limit of 15 characters.
 
 ## Contributing
 
-Issues and PRs are welcome. Testing and validating `src/platform/windows.rs` on real Windows environments is highly appreciated.
+Issues and pull requests are welcome. Changes affecting Windows APIs, process routing, or privilege boundaries should be tested on real Windows and Linux sessions.
 
 ## License
 
