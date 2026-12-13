@@ -298,7 +298,13 @@ pub fn build_singbox_config(
         },
         "dns": {
             "servers": [
-                { "type": "local", "tag": "dns-direct", "detour": "direct" },
+                {
+                                    "type": "udp",
+                                    "tag": "dns-direct",
+                                    "server": "1.1.1.1",
+                                    "server_port": 53,
+                                    "detour": "direct"
+                                },
                 dns_vpn,
             ],
             "rules": [
@@ -360,10 +366,12 @@ AllowedIPs = 0.0.0.0/0, ::/0
     }
 
     #[test]
-    fn uses_local_dns_without_provider_dns() {
+    fn uses_direct_ipv4_dns_without_provider_dns() {
         let conf = WireGuardConf::parse(&SAMPLE_V4.replace("DNS = 10.2.0.1\n", "")).unwrap();
         let cfg = build_singbox_config(&conf, None).unwrap();
-        assert_eq!(cfg["dns"]["servers"][0]["type"], "local");
+        assert_eq!(cfg["dns"]["servers"][0]["type"], "udp");
+        assert_eq!(cfg["dns"]["servers"][0]["server"], "1.1.1.1");
+        assert_eq!(cfg["dns"]["servers"][0]["server_port"], 53);
         assert_eq!(cfg["dns"]["servers"][1]["type"], "local");
         assert!(cfg["outbounds"][0].get("bind_interface").is_none());
     }
