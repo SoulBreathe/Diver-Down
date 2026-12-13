@@ -52,7 +52,8 @@ fn worker_loop(app_dir: PathBuf, shared: Arc<Mutex<TelemetryData>>, stop: Arc<At
     while !stop.load(Ordering::Relaxed) {
         let running = singbox::is_tunnel_running(&app_dir);
 
-        let (configured_tun, configured_endpoint) = read_singbox_tun_info(&app_dir);
+        let (configured_tun, configured_endpoint, configured_secret) =
+            read_singbox_tun_info(&app_dir);
 
         if !running {
             previous = None;
@@ -131,7 +132,7 @@ fn worker_loop(app_dir: PathBuf, shared: Arc<Mutex<TelemetryData>>, stop: Arc<At
             .clone();
 
         let latency_ms = if tick.is_multiple_of(3) && endpoint != "—" {
-            measure_endpoint_latency(&endpoint)
+            measure_endpoint_latency(&endpoint, configured_secret.as_deref())
         } else {
             shared.lock().ok().and_then(|g| g.latency_ms)
         };
@@ -159,12 +160,12 @@ fn sleep_interruptible(stop: &AtomicBool, total: Duration) {
     }
 }
 
-fn read_singbox_tun_info(app_dir: &Path) -> (Option<String>, Option<String>) {
+fn read_singbox_tun_info(app_dir: &Path) -> (Option<String>, Option<String>, Option<String>) {
     let Ok(text) = std::fs::read_to_string(singbox::config_path(app_dir)) else {
-        return (None, None);
+        return (None, None, None);
     };
     let Ok(json): Result<serde_json::Value, _> = serde_json::from_str(&text) else {
-        return (None, None);
+        return (None, None, None);
     };
 
     let tun_name = json["inbounds"]
@@ -184,14 +185,21 @@ fn read_singbox_tun_info(app_dir: &Path) -> (Option<String>, Option<String>) {
             addr.to_string()
         }
     });
+    let secret = json["experimental"]["clash_api"]["secret"]
+        .as_str()
+        .filter(|secret| !secret.is_empty())
+        .map(str::to_string);
 
-    (tun_name, endpoint)
+    (tun_name, endpoint, secret)
 }
 
-fn measure_endpoint_latency(_endpoint: &str) -> Option<u128> {
+fn measure_endpoint_latency(_endpoint: &str, secret: Option<&str>) -> Option<u128> {
+    let secret = secret?;
+    let authorization = format!("Bearer {secret}");
     let response = ureq::get(
         "http://127.0.0.1:19090/proxies/vpn/delay?url=https://discord.com/api/v10/gateway&timeout=2500",
     )
+    .header("Authorization", authorization.as_str())
     .call()
     .ok()?;
     let body = response.into_body().read_to_string().ok()?;

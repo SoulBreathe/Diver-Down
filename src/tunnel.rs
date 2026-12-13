@@ -1,6 +1,6 @@
 //! Controla o ciclo de vida do túnel e desfaz alterações quando a conexão cai.
 
-use crate::{platform, singbox};
+use crate::{config, platform, singbox};
 use anyhow::{Result, bail};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +33,7 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
         tun["interface_name"] = serde_json::json!("diver-down");
     }
     cfg["experimental"]["clash_api"]["external_controller"] = serde_json::json!("127.0.0.1:19090");
+    config::ensure_clash_api_secret(&mut cfg);
 
     if let Some(iface) = platform::default_interface()
         && let Some(direct) = cfg["outbounds"]

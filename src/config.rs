@@ -2,7 +2,24 @@
 
 use anyhow::{Context, Result, bail};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rand::RngCore;
 use serde_json::{Value, json};
+
+pub(crate) fn ensure_clash_api_secret(cfg: &mut Value) {
+    let clash_api = &mut cfg["experimental"]["clash_api"];
+    let has_secret = clash_api["secret"]
+        .as_str()
+        .is_some_and(|secret| !secret.is_empty());
+    if !has_secret {
+        clash_api["secret"] = json!(generate_clash_api_secret());
+    }
+}
+
+fn generate_clash_api_secret() -> String {
+    let mut bytes = [0u8; 32];
+    rand::rng().fill_bytes(&mut bytes);
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 /// Campos necessários extraídos de um arquivo WireGuard.
 /// Campos adicionais e outros peers são ignorados de propósito.
@@ -319,7 +336,8 @@ pub fn build_singbox_config(
         "route": route,
         "experimental": {
             "clash_api": {
-                "external_controller": "127.0.0.1:19090"
+                "external_controller": "127.0.0.1:19090",
+                "secret": generate_clash_api_secret()
             }
         }
     });
