@@ -3,7 +3,7 @@
 set -eu
 
 REPO="SoulBreathe/Diver-Down"
-VERSION="${DIVER_DOWN_VERSION:-0.1.16}"
+VERSION="${DIVER_DOWN_VERSION:-0.1.19}"
 PREFIX="${HOME}/.local"
 SYSTEM=0
 UNINSTALL=0

@@ -58,10 +58,6 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
         platform::log_event("tunnel.start.blocked", error.to_string());
         return Err(error);
     }
-    if let Err(error) = singbox::validate_config(app_dir) {
-        platform::log_event("tunnel.start.invalid_config", error.to_string());
-        return Err(error);
-    }
     if singbox::is_tunnel_running(app_dir) {
         platform::log_event("tunnel.start.already_running", "sing-box already running");
         return Ok(StartOutcome::AlreadyRunning);
@@ -75,6 +71,10 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
     // O TUN do app está parado, então a rota detectada pertence à rede ativa.
     if let Err(error) = refresh_interface_binding(app_dir) {
         platform::log_event("tunnel.interface.error", error.to_string());
+        return Err(error);
+    }
+    if let Err(error) = singbox::validate_config(app_dir) {
+        platform::log_event("tunnel.start.invalid_config", error.to_string());
         return Err(error);
     }
     let mut child = match singbox::spawn_tunnel(app_dir) {
