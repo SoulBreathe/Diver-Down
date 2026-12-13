@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
@@ -247,9 +248,44 @@ pub fn set_autostart(enable: bool, _app_dir: &Path) -> Result<()> {
     Ok(())
 }
 
+fn stop_existing_client(client: super::Client) {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let processes: &[&str] = match client {
+        super::Client::Discord => &[
+            "Discord.exe",
+            "DiscordCanary.exe",
+            "DiscordPTB.exe",
+            "DiscordDevelopment.exe",
+            "DiscordPhoenix.exe",
+            "discord-phoenix.exe",
+        ],
+        super::Client::Equibop => &["Equibop.exe"],
+    };
+    let mut terminated = Vec::new();
+
+    for process in processes {
+        let result = Command::new("taskkill")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["/F", "/IM", process, "/T"])
+            .status();
+        if result.as_ref().is_ok_and(std::process::ExitStatus::success) {
+            terminated.push(*process);
+        }
+    }
+
+    super::log_event(
+        "windows.client.kill_existing",
+        format!("client={client:?} terminated={terminated:?}"),
+    );
+    if !terminated.is_empty() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Tenta abrir o cliente selecionado pelo atualizador oficial do Windows.
 pub fn launch_client(client: super::Client) -> bool {
     super::log_event("windows.client.begin", format!("client={client:?}"));
+    stop_existing_client(client);
     let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
         return false;
     };

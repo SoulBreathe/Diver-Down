@@ -523,25 +523,39 @@ fn log_tail(path: &Path) -> String {
     String::from_utf8_lossy(&bytes[start..]).replace('\n', "\\n")
 }
 
-fn already_running(user: &TargetUser, client: super::Client) -> bool {
-    let patterns = match client {
-        super::Client::Discord => [
+fn stop_existing_client(user: &TargetUser, client: super::Client) {
+    let processes: &[&str] = match client {
+        super::Client::Discord => &[
             "discord-phoenix",
-            "DiscordPhoenix",
             "DiscordDevelopment",
+            "DiscordCanary",
+            "DiscordPTB",
             "discord",
             "Discord",
-        ]
-        .as_slice(),
-        super::Client::Equibop => ["equibop", "Equibop"].as_slice(),
+        ],
+        super::Client::Equibop => &["equibop", "Equibop"],
     };
-    patterns.iter().any(|pattern| {
-        Command::new("pgrep")
-            .args(["-u", &user.username, "-f", pattern])
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    })
+    let mut terminated = Vec::new();
+
+    for process in processes {
+        let result = Command::new("pkill")
+            .args(["-u", &user.username, "-x", process])
+            .status();
+        if result.as_ref().is_ok_and(|status| status.success()) {
+            terminated.push(*process);
+        }
+    }
+
+    super::log_event(
+        "linux.client.kill_existing",
+        format!(
+            "client={client:?} username={} terminated={terminated:?}",
+            user.username
+        ),
+    );
+    if !terminated.is_empty() {
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 /// Abre o cliente selecionado como o usuário da sessão gráfica.
@@ -554,16 +568,7 @@ pub fn launch_client(client: super::Client) -> bool {
         );
         return false;
     };
-    if already_running(&user, client) {
-        super::log_event(
-            "linux.client.already_running",
-            format!(
-                "client={client:?} uid={} username={}",
-                user.uid, user.username
-            ),
-        );
-        return true;
-    }
+    stop_existing_client(&user, client);
 
     for candidate in client_candidates(client) {
         let Some(path) = resolve_candidate(candidate, &user) else {
