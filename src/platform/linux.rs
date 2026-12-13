@@ -118,11 +118,6 @@ fn try_pkexec(
 
 /// Alternativa que solicita root por meio de um terminal e do `sudo`.
 fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
-    let env_prefix: String = display_env
-        .iter()
-        .map(|(k, v)| format!("{k}='{}' ", v.replace('\'', "'\\''")))
-        .collect();
-
     if std::io::stdin().is_terminal() {
         let mut cmd = Command::new("sudo");
         for (k, v) in display_env {
@@ -152,10 +147,13 @@ fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Re
 
     match terminal {
         Some(term) => {
-            let cmd_line = format!("sudo {env_prefix}'{}'", exe.display());
-            Command::new(term)
-                .arg("-e")
-                .arg(&cmd_line)
+            let mut command = Command::new(term);
+            command.arg("-e").arg("sudo").arg("env");
+            for (key, value) in display_env {
+                command.arg(format!("{key}={value}"));
+            }
+            command
+                .arg(exe)
                 .spawn()
                 .with_context(|| format!("failed to launch sudo in {term}"))?;
             Ok(())
@@ -163,7 +161,7 @@ fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Re
         None => {
             let msg = format!(
                 "No polkit authentication agent and no terminal emulator found. \
-                 Run this binary manually with: sudo {env_prefix}{}",
+                 Run this binary manually with: sudo {}",
                 exe.display()
             );
             log_elevation_failure(&msg);
@@ -458,6 +456,8 @@ fn target_user() -> Option<TargetUser> {
 fn client_candidates(client: super::Client) -> &'static [&'static str] {
     match client {
         super::Client::Discord => &[
+            "discord-phoenix",
+            "DiscordDevelopment",
             "discord",
             "/usr/bin/discord",
             "/usr/share/discord/discord",
@@ -475,8 +475,8 @@ fn client_candidates(client: super::Client) -> &'static [&'static str] {
 }
 
 fn user_path(user: &TargetUser) -> String {
-    // Includes common native and locally installed locations without relying on
-    // root's PATH, which is often different after pkexec.
+    // Inclui locais nativos e instalações do usuário sem depender do PATH do
+    // root, que costuma ser diferente depois do pkexec.
     format!(
         "{}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
         user.home.display()
@@ -488,6 +488,19 @@ fn resolve_candidate(candidate: &str, user: &TargetUser) -> Option<PathBuf> {
     if path.is_absolute() {
         return path.is_file().then(|| path.to_path_buf());
     }
+
+    let local_candidates = [
+        user.home.join(".local/share/discord-phoenix/bin"),
+        user.home.join(".local/share/discord-phoenix"),
+    ];
+    if let Some(path) = local_candidates
+        .into_iter()
+        .map(|directory| directory.join(candidate))
+        .find(|path| path.is_file())
+    {
+        return Some(path);
+    }
+
     let path_env = std::ffi::OsString::from(user_path(user));
     std::env::split_paths(&path_env)
         .map(|directory| directory.join(candidate))
@@ -512,7 +525,14 @@ fn log_tail(path: &Path) -> String {
 
 fn already_running(user: &TargetUser, client: super::Client) -> bool {
     let patterns = match client {
-        super::Client::Discord => ["discord", "Discord"].as_slice(),
+        super::Client::Discord => [
+            "discord-phoenix",
+            "DiscordPhoenix",
+            "DiscordDevelopment",
+            "discord",
+            "Discord",
+        ]
+        .as_slice(),
         super::Client::Equibop => ["equibop", "Equibop"].as_slice(),
     };
     patterns.iter().any(|pattern| {
@@ -574,7 +594,11 @@ pub fn launch_client(client: super::Client) -> bool {
 
     if which("flatpak") {
         let app_ids: &[&str] = match client {
-            super::Client::Discord => &["com.discordapp.Discord"],
+            super::Client::Discord => &[
+                "com.discordapp.Discord",
+                "com.discordapp.DiscordDevelopment",
+                "com.discordapp.DiscordCanary",
+            ],
             super::Client::Equibop => &["org.equicord.equibop", "io.github.equicord.equibop"],
         };
         let flatpak = PathBuf::from("/usr/bin/flatpak");
@@ -682,8 +706,8 @@ fn spawn_desktop_command(
         ));
     }
 
-    // runuser performs the uid/gid/initgroups transition. env -i prevents
-    // pkexec's root HOME and credentials from leaking into Electron.
+    // O runuser faz a transição de uid/gid/initgroups. O env -i impede que o
+    // HOME e as credenciais de root do pkexec vazem para o Electron.
     let mut command = Command::new("runuser");
     command
         .args(["--user", &user.username, "--", "env", "-i"])

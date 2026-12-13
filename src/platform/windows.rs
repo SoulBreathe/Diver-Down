@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result, bail};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -111,6 +111,52 @@ pub fn default_interface() -> Option<String> {
     None
 }
 
+/// Restringe um arquivo sensível aos administradores e ao SYSTEM.
+#[cfg(not(test))]
+pub fn secure_file(path: &Path) -> std::io::Result<()> {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let status = Command::new("icacls")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg(path)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "Administrators:(F)",
+            "SYSTEM:(F)",
+        ])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "icacls exited with {status}"
+        )))
+    }
+}
+
+/// Restringe um diretório e permite herança controlada para seus filhos.
+#[cfg(not(test))]
+pub fn secure_directory(path: &Path) -> std::io::Result<()> {
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let status = Command::new("icacls")
+        .creation_flags(CREATE_NO_WINDOW)
+        .arg(path)
+        .args([
+            "/inheritance:r",
+            "/grant:r",
+            "Administrators:(OI)(CI)F",
+            "SYSTEM:(OI)(CI)F",
+        ])
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "icacls exited with {status}"
+        )))
+    }
+}
+
 const TASK_NAME: &str = "DiverDown";
 
 /// Retorna se a tarefa agendada do aplicativo existe.
@@ -167,15 +213,102 @@ pub fn launch_client(client: super::Client) -> bool {
     let Some(local_app_data) = std::env::var_os("LOCALAPPDATA") else {
         return false;
     };
+    let local_app_data = PathBuf::from(local_app_data);
 
-    let (directory, process) = match client {
-        super::Client::Discord => ("Discord", "Discord.exe"),
-        super::Client::Equibop => ("Equibop", "Equibop.exe"),
-    };
-    let update_exe = Path::new(&local_app_data)
-        .join(directory)
-        .join("Update.exe");
+    if matches!(client, super::Client::Discord) {
+        let update_candidates = [
+            ("Discord", "Discord.exe"),
+            ("DiscordDevelopment", "DiscordDevelopment.exe"),
+            ("DiscordCanary", "DiscordCanary.exe"),
+            ("DiscordPTB", "DiscordPTB.exe"),
+        ];
+        let mut update_found = false;
 
+        for (directory, process) in update_candidates {
+            let update_exe = local_app_data.join(directory).join("Update.exe");
+            if !update_exe.is_file() {
+                continue;
+            }
+            update_found = true;
+            let result = Command::new(&update_exe)
+                .args(["--processStart", process])
+                .spawn();
+            match result {
+                Ok(child) => {
+                    super::log_event(
+                        "windows.client.started",
+                        format!(
+                            "client={client:?} updater={} process={} pid={}",
+                            update_exe.display(),
+                            process,
+                            child.id()
+                        ),
+                    );
+                    return true;
+                }
+                Err(error) => super::log_event(
+                    "windows.client.error",
+                    format!(
+                        "client={client:?} updater={} process={} error={error}",
+                        update_exe.display(),
+                        process
+                    ),
+                ),
+            }
+        }
+
+        if !update_found {
+            let direct_candidates = [
+                local_app_data
+                    .join("DiscordPhoenix")
+                    .join("DiscordPhoenix.exe"),
+                local_app_data
+                    .join("DiscordPhoenix")
+                    .join("discord-phoenix.exe"),
+                local_app_data
+                    .join("DiscordDevelopment")
+                    .join("DiscordDevelopment.exe"),
+                local_app_data
+                    .join("Programs")
+                    .join("DiscordPhoenix")
+                    .join("DiscordPhoenix.exe"),
+            ];
+
+            for executable in direct_candidates {
+                if !executable.is_file() {
+                    continue;
+                }
+                match Command::new(&executable).spawn() {
+                    Ok(child) => {
+                        super::log_event(
+                            "windows.client.started",
+                            format!(
+                                "client={client:?} executable={} pid={}",
+                                executable.display(),
+                                child.id()
+                            ),
+                        );
+                        return true;
+                    }
+                    Err(error) => super::log_event(
+                        "windows.client.error",
+                        format!(
+                            "client={client:?} executable={} error={error}",
+                            executable.display()
+                        ),
+                    ),
+                }
+            }
+        }
+
+        super::log_event(
+            "windows.client.missing",
+            "no Discord updater or Phoenix standalone executable found",
+        );
+        return false;
+    }
+
+    let update_exe = local_app_data.join("Equibop").join("Update.exe");
     if !update_exe.is_file() {
         super::log_event(
             "windows.client.missing",
@@ -185,7 +318,7 @@ pub fn launch_client(client: super::Client) -> bool {
     }
 
     let result = Command::new(&update_exe)
-        .args(["--processStart", process])
+        .args(["--processStart", "Equibop.exe"])
         .spawn();
     match &result {
         Ok(child) => super::log_event(
