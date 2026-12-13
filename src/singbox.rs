@@ -12,6 +12,7 @@ use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 /// Versão fixa compatível com a configuração gerada.
 const SINGBOX_VERSION: &str = "1.12.0";
 const MIN_VERSION: (u32, u32, u32) = (1, 12, 0);
+#[cfg(target_os = "windows")]
 const WINTUN_SHA256: &str = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51";
 
 fn singbox_bin_name() -> &'static str {
