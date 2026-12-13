@@ -81,22 +81,48 @@ fn elevated_user_home() -> Option<PathBuf> {
 /// Ajusta permissões de arquivos que podem conter credenciais no Linux.
 /// Em outras plataformas, o sistema de arquivos/ACL é deixado intacto.
 pub fn secure_file(_path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        windows::secure_file(_path)
+    }
+    #[cfg(all(target_os = "windows", test))]
+    {
+        let _ = _path;
+        Ok(())
+    }
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok(())
+    }
 }
 
 /// Restringe um diretório que contém configurações e credenciais.
 pub fn secure_directory(_path: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(all(target_os = "windows", not(test)))]
+    {
+        windows::secure_directory(_path)
+    }
+    #[cfg(all(target_os = "windows", test))]
+    {
+        let _ = _path;
+        Ok(())
+    }
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o700))?;
+        Ok(())
     }
-    Ok(())
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Ok(())
+    }
 }
 
 /// Registra um evento operacional no log compartilhado do aplicativo.

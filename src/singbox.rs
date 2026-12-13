@@ -1,15 +1,18 @@
 //! Baixa, inicia e monitora o processo do sing-box.
 
 use anyhow::{Context, Result, bail};
+use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::Duration;
-use sysinfo::{ProcessStatus, System};
+use sysinfo::{ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System};
 
-/// Versão mínima compatível com a configuração gerada.
+/// Versão fixa compatível com a configuração gerada.
+const SINGBOX_VERSION: &str = "1.12.0";
 const MIN_VERSION: (u32, u32, u32) = (1, 12, 0);
+const WINTUN_SHA256: &str = "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51";
 
 fn singbox_bin_name() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -66,24 +69,25 @@ fn installed_version(exe: &Path) -> Option<(u32, u32, u32)> {
     parse_version(first_line)
 }
 
-#[derive(serde::Deserialize)]
-struct GhAsset {
-    name: String,
-    browser_download_url: String,
-}
-
-#[derive(serde::Deserialize)]
-struct GhRelease {
-    assets: Vec<GhAsset>,
-}
-
-fn github_asset_suffix() -> &'static str {
+fn github_asset() -> Option<(&'static str, &'static str)> {
     match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("windows", "x86_64") => "windows-amd64.zip",
-        ("windows", "aarch64") => "windows-arm64.zip",
-        ("linux", "x86_64") => "linux-amd64.tar.gz",
-        ("linux", "aarch64") => "linux-arm64.tar.gz",
-        _ => "linux-amd64.tar.gz",
+        ("windows", "x86_64") => Some((
+            "sing-box-1.12.0-windows-amd64.zip",
+            "49a5b90b390974a87b4660308446dfd9630f60ac655f76383abbd5f0994b09b3",
+        )),
+        ("windows", "aarch64") => Some((
+            "sing-box-1.12.0-windows-arm64.zip",
+            "b41c7322e2f3fb0e2ad2ff60db577fcf28dd05a58f7f33456ec1be4ae0540693",
+        )),
+        ("linux", "x86_64") => Some((
+            "sing-box-1.12.0-linux-amd64.tar.gz",
+            "f59b1253ae0143997cb46915af30d14a33431dcbd7e39edacfcde8d73050faaf",
+        )),
+        ("linux", "aarch64") => Some((
+            "sing-box-1.12.0-linux-arm64.tar.gz",
+            "90e8b40320971db689b789ab95f54e9762bc24250f29ba59012049ab7867f456",
+        )),
+        _ => None,
     }
 }
 
@@ -108,30 +112,21 @@ pub fn ensure_singbox(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> 
     }
 
     on_progress("Baixando o sing-box...");
-    let release: GhRelease =
-        ureq::get("https://api.github.com/repos/SagerNet/sing-box/releases/latest")
-            .header("User-Agent", "diver-down")
-            .call()
-            .context("could not reach GitHub to check the latest sing-box release")?
-            .body_mut()
-            .read_json()
-            .context("could not parse the GitHub release response")?;
-
-    let suffix = github_asset_suffix();
-    let asset = release
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with(suffix))
-        .with_context(|| format!("no release asset ending in {suffix} found"))?;
-
-    let archive_path = app_dir.join(format!("singbox_temp_{}", asset.name));
-    download_to_file(&asset.browser_download_url, &archive_path)?;
+    let (asset_name, expected_hash) = github_asset()
+        .context("unsupported platform or architecture for the pinned sing-box release")?;
+    let asset_url = format!(
+        "https://github.com/SagerNet/sing-box/releases/download/v{SINGBOX_VERSION}/{asset_name}"
+    );
+    let archive_path = app_dir.join(format!("singbox_temp_{asset_name}"));
+    download_to_file(&asset_url, &archive_path)?;
+    verify_sha256(&archive_path, expected_hash)
+        .with_context(|| format!("invalid SHA-256 for {asset_name}"))?;
 
     let extract_dir = app_dir.join("singbox_temp_extract");
     let _ = std::fs::remove_dir_all(&extract_dir);
     std::fs::create_dir_all(&extract_dir)?;
 
-    if asset.name.ends_with(".zip") {
+    if asset_name.ends_with(".zip") {
         extract_zip(&archive_path, &extract_dir)?;
     } else {
         extract_tar_gz(&archive_path, &extract_dir)?;
@@ -164,6 +159,7 @@ pub fn ensure_wintun(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<()> {
     on_progress("Baixando o driver wintun...");
     let zip_path = app_dir.join("wintun_temp.zip");
     download_to_file("https://www.wintun.net/builds/wintun-0.14.1.zip", &zip_path)?;
+    verify_sha256(&zip_path, WINTUN_SHA256).context("invalid SHA-256 for wintun-0.14.1.zip")?;
 
     let extract_dir = app_dir.join("wintun_temp_extract");
     let _ = std::fs::remove_dir_all(&extract_dir);
@@ -191,6 +187,28 @@ fn download_to_file(url: &str, dest: &Path) -> Result<()> {
         .with_context(|| format!("downloading {url}"))?;
     let mut file = std::fs::File::create(dest)?;
     std::io::copy(&mut resp.body_mut().as_reader(), &mut file)?;
+    Ok(())
+}
+
+fn verify_sha256(path: &Path, expected: &str) -> Result<()> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    let actual = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    if actual != expected {
+        bail!("SHA-256 mismatch: expected {expected}, got {actual}");
+    }
     Ok(())
 }
 
@@ -250,8 +268,13 @@ pub fn is_tunnel_running(app_dir: &Path) -> bool {
         return false;
     };
     let mut sys = System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) else {
+    let process_pid = sysinfo::Pid::from_u32(pid);
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&[process_pid]),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let Some(process) = sys.process(process_pid) else {
         return false;
     };
     let basic_valid = process.status() != ProcessStatus::Zombie
@@ -276,21 +299,13 @@ pub fn is_tunnel_running(app_dir: &Path) -> bool {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn signal_process(pid: u32, signal: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        std::process::Command::new("kill")
-            .args([signal, &pid.to_string()])
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = signal;
-        let _ = pid;
-        false
-    }
+    std::process::Command::new("kill")
+        .args([signal, &pid.to_string()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 pub fn stop_tunnel(app_dir: &Path) {
@@ -303,19 +318,27 @@ pub fn stop_tunnel(app_dir: &Path) {
         return;
     };
 
-    let term_requested = signal_process(pid, "-TERM");
-    crate::platform::log_event(
-        "singbox.term.requested",
-        format!("pid={pid} requested={term_requested}"),
-    );
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    while std::time::Instant::now() < deadline && is_tunnel_running(app_dir) {
-        std::thread::sleep(Duration::from_millis(100));
+    #[cfg(target_os = "linux")]
+    {
+        let term_requested = signal_process(pid, "-TERM");
+        crate::platform::log_event(
+            "singbox.term.requested",
+            format!("pid={pid} requested={term_requested}"),
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while std::time::Instant::now() < deadline && is_tunnel_running(app_dir) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
     }
 
     if is_tunnel_running(app_dir) {
         let mut sys = System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        let process_pid = sysinfo::Pid::from_u32(pid);
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&[process_pid]),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
         if let Some(process) = sys.process(sysinfo::Pid::from_u32(pid)) {
             let killed = process.kill();
             crate::platform::log_event(
