@@ -96,6 +96,26 @@ Remova uma instalação de usuário com:
 ./packaging/linux/install.sh --uninstall
 ```
 
+### NixOS / Nix Flakes
+
+Execute diretamente a versão empacotada mais recente ou instale-a no perfil do usuário:
+
+```sh
+nix run github:SoulBreathe/Diver-Down
+nix profile install github:SoulBreathe/Diver-Down
+```
+
+Para uma configuração declarativa com NixOS ou Home Manager, adicione a entrada do flake e inclua o pacote em `environment.systemPackages` ou `home.packages`:
+
+```nix
+inputs.diver-down = {
+  url = "github:SoulBreathe/Diver-Down";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+
+inputs.diver-down.packages.${pkgs.system}.default
+```
+
 Na primeira configuração, selecione um arquivo `.conf` do WireGuard. O Diver Down baixa o sing-box, cria a configuração TUN e inicia o túnel depois que a elevação é concluída. Os dados de runtime do Linux ficam em `~/.local/share/diver-down`.
 
 ## Compilação a partir do código
