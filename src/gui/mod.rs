@@ -10,6 +10,8 @@ mod workers;
 
 use crate::gui::diagnostics::{export_diagnostic_file, log_layout_job};
 use crate::gui::state::AppState;
+#[cfg(not(target_os = "windows"))]
+use crate::gui::theme::STATUS_WARNING;
 use crate::gui::theme::{
     BG_CARD, BG_WINDOW, STATUS_CONNECTED, STATUS_ERROR, TEXT_MUTED, border_subtle,
 };
