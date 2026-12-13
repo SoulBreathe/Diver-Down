@@ -27,9 +27,9 @@ struct DiverDownApp {
 }
 
 impl DiverDownApp {
-    fn new(app_dir: PathBuf) -> Self {
+    fn new(app_dir: PathBuf, egui_ctx: &egui::Context) -> Self {
         Self {
-            state: AppState::new(app_dir),
+            state: AppState::new(app_dir, egui_ctx),
             diagnostics_open: false,
         }
     }
@@ -238,7 +238,7 @@ pub fn run() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             theme::configure_theme(&cc.egui_ctx);
-            Ok(Box::new(DiverDownApp::new(app_dir)))
+            Ok(Box::new(DiverDownApp::new(app_dir, &cc.egui_ctx)))
         }),
     )
     .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))

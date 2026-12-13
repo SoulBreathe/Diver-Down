@@ -7,14 +7,17 @@ use eframe::egui;
 
 pub fn render(state: &mut AppState, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new("◆").size(24.0).color(ACCENT_MAGENTA));
+        ui.add(egui::Image::new((
+            state.app_icon.id(),
+            egui::vec2(38.0, 38.0),
+        )));
         ui.add_space(8.0);
 
         ui.vertical(|ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     egui::RichText::new("Diver Down")
-                        .size(20.0)
+                        .size(24.0)
                         .strong()
                         .color(ACCENT_MAGENTA),
                 );
@@ -26,7 +29,7 @@ pub fn render(state: &mut AppState, ui: &mut egui::Ui) {
             });
             ui.label(
                 egui::RichText::new("Roteamento seguro somente para o Discord")
-                    .size(12.5)
+                    .size(13.0)
                     .color(TEXT_MUTED),
             );
         });

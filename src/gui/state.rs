@@ -37,10 +37,11 @@ pub struct AppState {
     pub tray: Option<SystemTray>,
     pub exit_requested: bool,
     pub telemetry: TelemetryHandle,
+    pub app_icon: egui::TextureHandle,
 }
 
 impl AppState {
-    pub fn new(app_dir: PathBuf) -> Self {
+    pub fn new(app_dir: PathBuf, egui_ctx: &egui::Context) -> Self {
         let installed =
             singbox::config_path(&app_dir).is_file() && singbox::singbox_path(&app_dir).is_file();
         let running = singbox::is_tunnel_running(&app_dir);
@@ -56,6 +57,7 @@ impl AppState {
         };
 
         let telemetry = telemetry::spawn_worker(app_dir.clone());
+        let app_icon = load_app_icon(egui_ctx);
 
         let mut state = Self {
             app_dir: app_dir.clone(),
@@ -73,7 +75,7 @@ impl AppState {
             last_process_check: Instant::now(),
             diagnostic_text: String::new(),
             last_diagnostic_refresh: Instant::now() - Duration::from_secs(5),
-            tray: match SystemTray::new() {
+            tray: match SystemTray::new(egui_ctx.clone()) {
                 Ok(tray) => Some(tray),
                 Err(error) => {
                     platform::log_event("tray.create.failed", error.to_string());
@@ -82,6 +84,7 @@ impl AppState {
             },
             exit_requested: false,
             telemetry,
+            app_icon,
         };
 
         if installed && !running {
@@ -227,4 +230,31 @@ impl AppState {
             seconds % 60
         )
     }
+}
+
+fn load_app_icon(ctx: &egui::Context) -> egui::TextureHandle {
+    let image = image::load_from_memory(include_bytes!("../../packaging/linux/diver-down.png"))
+        .expect("ícone oficial do aplicativo inválido")
+        .into_rgba8();
+    let resized = image::imageops::resize(&image, 38, 38, image::imageops::FilterType::Lanczos3);
+    let mut rgba = resized.into_raw();
+    let center = 18.5_f32;
+    let radius_squared = 18.5_f32 * 18.5_f32;
+
+    for y in 0..38 {
+        for x in 0..38 {
+            let dx = x as f32 - center;
+            let dy = y as f32 - center;
+            if dx * dx + dy * dy > radius_squared {
+                rgba[(y * 38 + x) * 4 + 3] = 0;
+            }
+        }
+    }
+
+    let image = egui::ColorImage::from_rgba_unmultiplied([38, 38], &rgba);
+    ctx.load_texture(
+        "diver-down-header-icon",
+        image,
+        egui::TextureOptions::LINEAR,
+    )
 }

@@ -113,8 +113,13 @@ pub fn render(state: &mut AppState, ui: &mut egui::Ui) {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button_label = if state.profiles.is_empty() && state.active_profile.is_none() {
+                        "↥  Configurar"
+                    } else {
+                        "↥  Reconfigurar"
+                    };
                     let btn = egui::Button::new(
-                        egui::RichText::new("↥  Reconfigurar")
+                        egui::RichText::new(button_label)
                             .strong()
                             .color(egui::Color32::WHITE),
                     )

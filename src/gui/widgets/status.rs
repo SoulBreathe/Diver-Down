@@ -122,7 +122,7 @@ pub fn render_telemetry_strip(telemetry: &TelemetryData, ui: &mut egui::Ui) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.columns(3, |columns| {
-                columns[0].vertical(|ui| {
+                columns[0].vertical_centered(|ui| {
                     ui.set_width(ui.available_width());
                     ui.label(egui::RichText::new("ALVO").size(10.5).color(TEXT_MUTED));
                     let (text, color) = if telemetry.target_pids.is_empty() {
@@ -148,7 +148,7 @@ pub fn render_telemetry_strip(telemetry: &TelemetryData, ui: &mut egui::Ui) {
                     );
                 });
 
-                columns[1].vertical(|ui| {
+                columns[1].vertical_centered(|ui| {
                     ui.set_width(ui.available_width());
                     ui.label(egui::RichText::new("ENDPOINT").size(10.5).color(TEXT_MUTED));
                     let ep = if telemetry.endpoint.is_empty() {
@@ -167,7 +167,7 @@ pub fn render_telemetry_strip(telemetry: &TelemetryData, ui: &mut egui::Ui) {
                     );
                 });
 
-                columns[2].vertical(|ui| {
+                columns[2].vertical_centered(|ui| {
                     ui.set_width(ui.available_width());
                     ui.label(egui::RichText::new("LATÊNCIA").size(10.5).color(TEXT_MUTED));
                     let (lat_text, lat_color) = match telemetry.latency_ms {
