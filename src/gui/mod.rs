@@ -26,6 +26,8 @@ struct DiverDownApp {
     state: AppState,
     diagnostics_open: bool,
     hidden_to_tray: Arc<AtomicBool>,
+    window_hidden_to_tray: bool,
+    exit_confirmation_open: bool,
 }
 
 impl DiverDownApp {
@@ -34,6 +36,16 @@ impl DiverDownApp {
             state: AppState::new(app_dir, egui_ctx),
             diagnostics_open: false,
             hidden_to_tray,
+            window_hidden_to_tray: false,
+            exit_confirmation_open: false,
+        }
+    }
+
+    fn request_exit(&mut self, ctx: &egui::Context) {
+        if self.state.tunnel_running {
+            self.exit_confirmation_open = true;
+        } else {
+            self.state.close_without_stopping(ctx);
         }
     }
 
@@ -41,11 +53,16 @@ impl DiverDownApp {
         if let Some(action) = self.state.tray.as_ref().and_then(SystemTray::poll_action) {
             match action {
                 TrayAction::Show => {
+                    self.window_hidden_to_tray = false;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
                 }
                 TrayAction::Quit => {
-                    self.state.shutdown_and_exit(ctx);
+                    if self.window_hidden_to_tray {
+                        self.state.close_without_stopping(ctx);
+                    } else {
+                        self.request_exit(ctx);
+                    }
                 }
             }
         }
@@ -65,12 +82,73 @@ impl DiverDownApp {
                 return;
             }
 
+            self.window_hidden_to_tray = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             platform::log_event(
                 "tray.window_hidden",
                 "window close redirected to system tray",
             );
+        }
+    }
+
+    fn render_exit_confirmation(&mut self, ctx: &egui::Context) {
+        if !self.exit_confirmation_open {
+            return;
+        }
+
+        let busy = self.state.installing;
+        let mut disconnect_and_exit = false;
+        let mut keep_tunnel = false;
+        let mut cancel = false;
+        egui::Window::new("Confirmar saída")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.set_min_width(360.0);
+                ui.heading("O túnel ainda está ativo");
+                ui.add_space(8.0);
+                ui.label(
+                    "O túnel do Discord continua conectado. Escolha se deseja desconectá-lo antes de sair.",
+                );
+                if busy {
+                    ui.add_space(8.0);
+                    ui.label("Desconectando o túnel... aguarde.");
+                } else if self.state.status_color == STATUS_ERROR {
+                    ui.add_space(8.0);
+                    ui.colored_label(STATUS_ERROR, &self.state.status_text);
+                }
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !busy,
+                            egui::Button::new("Desconectar e sair").fill(STATUS_CONNECTED),
+                        )
+                        .clicked()
+                    {
+                        disconnect_and_exit = true;
+                    }
+                    if ui
+                        .add_enabled(!busy, egui::Button::new("Sair mantendo túnel ativo"))
+                        .clicked()
+                    {
+                        keep_tunnel = true;
+                    }
+                    if ui.add_enabled(!busy, egui::Button::new("Cancelar")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if disconnect_and_exit {
+            self.state.request_stop_and_exit();
+        } else if keep_tunnel {
+            self.exit_confirmation_open = false;
+            self.state.close_without_stopping(ctx);
+        } else if cancel {
+            self.exit_confirmation_open = false;
         }
     }
 }
@@ -80,6 +158,11 @@ impl eframe::App for DiverDownApp {
         let ctx = ui.ctx().clone();
         self.handle_window_and_tray(&ctx);
         self.state.poll(self.diagnostics_open);
+        if self.state.take_stop_exit_request() {
+            self.exit_confirmation_open = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        self.render_exit_confirmation(&ctx);
 
         let telemetry = self.state.telemetry_snapshot();
 
@@ -115,7 +198,7 @@ impl eframe::App for DiverDownApp {
                             )
                             .clicked()
                         {
-                            self.state.shutdown_and_exit(&ctx);
+                            self.request_exit(&ctx);
                         }
                     });
                 });

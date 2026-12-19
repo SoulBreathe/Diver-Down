@@ -3,7 +3,7 @@ use crate::gui::telemetry::{self, TelemetryData, TelemetryHandle};
 use crate::gui::theme::{LOG_GRAY, STATUS_CONNECTED, STATUS_ERROR, STATUS_WARNING};
 use crate::gui::tray::SystemTray;
 use crate::gui::workers;
-use crate::{platform, profiles, singbox, tunnel};
+use crate::{platform, profiles, singbox};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -40,6 +40,8 @@ pub struct AppState {
     pub last_diagnostic_refresh: Instant,
     pub tray: Option<SystemTray>,
     pub exit_requested: bool,
+    pub exit_after_stop: bool,
+    pub stop_exit_ready: bool,
     pub telemetry: TelemetryHandle,
     pub app_icon: egui::TextureHandle,
 }
@@ -87,6 +89,8 @@ impl AppState {
                 }
             },
             exit_requested: false,
+            exit_after_stop: false,
+            stop_exit_ready: false,
             telemetry,
             app_icon,
         };
@@ -167,17 +171,32 @@ impl AppState {
         });
     }
 
-    pub fn shutdown_and_exit(&mut self, ctx: &egui::Context) {
+    pub fn close_without_stopping(&mut self, ctx: &egui::Context) {
         if let Some(tray) = &self.tray {
             tray.shutdown();
         }
-        let app_dir = self.app_dir.clone();
-        std::thread::spawn(move || tunnel::stop_tunnel(&app_dir));
         self.exit_requested = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
 
+    pub fn request_stop_and_exit(&mut self) {
+        if !self.tunnel_running || self.installing {
+            return;
+        }
+        self.exit_after_stop = true;
+        self.status_text = "Desconectando o túnel antes de sair...".into();
+        self.status_color = STATUS_WARNING;
+        self.spawn_stop_only();
+    }
+
+    pub fn take_stop_exit_request(&mut self) -> bool {
+        let ready = self.stop_exit_ready;
+        self.stop_exit_ready = false;
+        ready
+    }
+
     pub fn poll(&mut self, diagnostics_open: bool) {
+        self.stop_exit_ready = false;
         let now = Instant::now();
         if now.duration_since(self.last_process_check) >= Duration::from_secs(1) {
             self.tunnel_running = singbox::is_tunnel_running(&self.app_dir);
@@ -222,6 +241,13 @@ impl AppState {
                         };
                         self.open_enabled = ok;
                         self.installing = false;
+                        if self.exit_after_stop {
+                            self.exit_after_stop = false;
+                            if ok {
+                                self.exit_requested = true;
+                                self.stop_exit_ready = true;
+                            }
+                        }
                         self.profiles = profiles::list(&self.app_dir);
                         self.active_profile = profiles::active(&self.app_dir);
                         finished = true;
