@@ -78,7 +78,7 @@ impl AppState {
             tray: match SystemTray::new(egui_ctx.clone()) {
                 Ok(tray) => Some(tray),
                 Err(error) => {
-                    platform::log_event("tray.create.failed", error.to_string());
+                    platform::log_event("tray.unavailable", format!("tray unavailable: {error}"));
                     None
                 }
             },

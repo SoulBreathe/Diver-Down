@@ -26,6 +26,9 @@ zip = "9.0.5"
 [target.'cfg(not(windows))'.dependencies]
 dirs = "7.0.0"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.61", features = [
     "Win32_Foundation",

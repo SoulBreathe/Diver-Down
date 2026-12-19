@@ -18,6 +18,9 @@ pub struct SystemTray {
 
 impl SystemTray {
     pub fn new(ctx: egui::Context) -> anyhow::Result<Self> {
+        #[cfg(target_os = "linux")]
+        gtk::init().map_err(|error| anyhow::anyhow!("GTK indisponível: {error}"))?;
+
         let menu = Menu::new();
         let show = MenuItem::new("Abrir Diver Down", true, None);
         let quit = MenuItem::new("Sair", true, None);
@@ -93,6 +96,11 @@ impl SystemTray {
     }
 
     pub fn poll_action(&self) -> Option<TrayAction> {
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+
         self.actions.try_recv().ok()
     }
 }

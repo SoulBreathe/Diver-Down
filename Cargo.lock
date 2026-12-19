@@ -1006,6 +1006,7 @@ dependencies = [
  "eframe",
  "egui",
  "flate2",
+ "gtk",
  "image",
  "rand",
  "rfd",

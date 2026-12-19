@@ -27,10 +27,15 @@ const DISPLAY_ENV_VARS: &[&str] = &[
 ];
 
 fn preserved_display_env() -> Vec<(String, String)> {
-    DISPLAY_ENV_VARS
+    let mut env: Vec<(String, String)> = DISPLAY_ENV_VARS
         .iter()
         .filter_map(|v| std::env::var(v).ok().map(|val| (v.to_string(), val)))
-        .collect()
+        .collect();
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        env.retain(|(key, _)| key != "GDK_BACKEND");
+        env.push(("GDK_BACKEND".to_string(), "wayland,x11".to_string()));
+    }
+    env
 }
 
 /// Retorna um comando de instalação adequado quando falta um agente Polkit.
