@@ -429,6 +429,7 @@ pub fn spawn_tunnel(app_dir: &Path) -> Result<Child> {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::from(log_file))
             .stderr(Stdio::from(log_stderr));
+        let _ = crate::platform::secure_file(&log_path);
         crate::platform::log_event(
             "singbox.output.redirected",
             format!("stdout_stderr={}", log_path.display()),

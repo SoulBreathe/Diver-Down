@@ -21,20 +21,30 @@ fn main() -> anyhow::Result<()> {
     );
     let args: Vec<String> = std::env::args().collect();
 
-    // Modo usado pelo autostart para iniciar o túnel sem abrir a interface.
+    #[cfg(target_os = "linux")]
+    {
+        if args.get(1).is_some_and(|arg| arg == "--linux-helper") {
+            return platform::run_linux_helper(&args[2..]);
+        }
+    }
+
+    // Modo usado por instalações antigas e por invocações manuais para iniciar
+    // o túnel sem abrir a interface.
     if args.iter().any(|a| a == "--tunnel-only") {
         return tunnel::run_headless();
     }
 
-    // Criar o TUN e ajustar rotas exige privilégios elevados.
+    #[cfg(target_os = "windows")]
     if !platform::is_elevated() {
         if let Err(e) = platform::relaunch_elevated() {
-            // Mostra o erro em uma janela mesmo quando o app não tem console.
+            // Mantém o comportamento existente do Windows.
             return gui::run_elevation_error(e.to_string());
         }
         return Ok(());
     }
 
+    // No Linux, a GUI sempre permanece no usuário da sessão. Operações que
+    // precisam de root são delegadas ao helper sob demanda.
     let result = gui::run();
     if let Err(error) = &result {
         platform::log_event("app.error", error.to_string());

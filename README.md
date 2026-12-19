@@ -32,7 +32,7 @@ The application generates a sing-box configuration from a WireGuard `.conf` file
 
 The local Clash-compatible API is restricted to `127.0.0.1:19090`. It is used by the telemetry worker to request real delay measurements through the sing-box `vpn` outbound. The application also verifies downloaded sing-box and Wintun archives with SHA-256 before installation.
 
-Creating the TUN adapter and changing routes requires elevation. Windows uses UAC; Linux uses `pkexec` and a safe argument-based `sudo` fallback. Client processes are relaunched as the graphical session user on Linux.
+Creating the TUN adapter, changing routes, and managing the systemd service requires elevation. Windows uses UAC. On Linux, the GUI always runs as the normal graphical-session user with native Wayland, D-Bus, and system-tray access; it invokes the same binary as a validated `--linux-helper` through `pkexec` only for those privileged tunnel/systemd actions. Discord and Equibop are launched as the session user.
 
 ## Features
 
@@ -102,7 +102,7 @@ Remove a user installation with:
 ./packaging/linux/install.sh --uninstall
 ```
 
-The Linux build needs a graphical Polkit agent for the elevation prompt, such as `polkit-gnome` or `lxqt-policykit`. The system tray also needs the `libayatana-appindicator` runtime library; the Arch package declares it automatically. On Debian/Ubuntu, install the corresponding distribution package before running the app.
+The Linux GUI runs without root, so Wayland, the session D-Bus, and the system tray work with the user's environment. The tunnel's TUN, routes, and systemd autostart are elevated on demand by a validated `--linux-helper` through `pkexec`. A graphical Polkit agent is required for the prompt, such as `polkit-gnome` or `lxqt-policykit`. The system tray also needs the `libayatana-appindicator` runtime library; the Arch package declares it automatically. On Debian/Ubuntu, install the corresponding distribution package before running the app.
 
 ### Arch Linux / AUR
 
@@ -134,7 +134,7 @@ inputs.diver-down = {
 inputs.diver-down.packages.${pkgs.system}.default
 ```
 
-On first setup, select a WireGuard `.conf` file. Diver Down downloads sing-box, creates the TUN configuration, and starts the tunnel after elevation succeeds. Linux runtime data is stored under `~/.local/share/diver-down`.
+On first setup, select a WireGuard `.conf` file. Diver Down downloads sing-box and prepares the configuration as the session user; the privileged helper then creates the TUN and starts the tunnel after authentication. Linux runtime data is stored under `~/.local/share/diver-down` with the user's ownership.
 
 ## Building from source
 
@@ -173,7 +173,7 @@ src/
   platform/
     mod.rs                Cross-platform abstraction
     windows.rs            UAC, ACLs, clients, scheduled tasks, and network APIs
-    linux.rs              pkexec/sudo, systemd, clients, and route discovery
+    linux.rs              pkexec helper, systemd, clients, and route discovery
 packaging/
   linux/                  Desktop entry, icon, and installation script
   aur/PKGBUILD            Arch Linux package definition

@@ -3,6 +3,38 @@ use crate::{config, platform, profiles, singbox, tunnel};
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
+pub fn run_stop_only(app_dir: PathBuf, tx: Sender<Msg>) {
+    platform::log_event("gui.tunnel.stop", format!("app_dir={}", app_dir.display()));
+    #[cfg(target_os = "linux")]
+    let result = if !platform::is_elevated() {
+        platform::run_linux_helper_action("stop", &app_dir)
+    } else {
+        tunnel::stop_tunnel(&app_dir);
+        Ok(())
+    };
+    #[cfg(not(target_os = "linux"))]
+    let result = {
+        tunnel::stop_tunnel(&app_dir);
+        Ok::<(), anyhow::Error>(())
+    };
+    let (ok, status) = match result {
+        Ok(()) => (true, "Túnel desligado".to_string()),
+        Err(error) => (false, format!("Não foi possível desligar o túnel: {error}")),
+    };
+    let _ = tx.send(Msg::Done {
+        ok,
+        status,
+        color_is_green: false,
+    });
+}
+
+pub fn run_set_autostart(app_dir: PathBuf, enabled: bool, tx: Sender<Msg>) {
+    let error = platform::set_autostart(enabled, &app_dir)
+        .err()
+        .map(|error| error.to_string());
+    let _ = tx.send(Msg::AutostartDone { enabled, error });
+}
+
 pub fn run_start_only(app_dir: PathBuf, tx: Sender<Msg>) {
     platform::log_event("gui.tunnel.start", format!("app_dir={}", app_dir.display()));
     let send_progress = |s: &str| {

@@ -10,8 +10,7 @@ mod workers;
 
 use crate::gui::diagnostics::{export_diagnostic_file, log_layout_job};
 use crate::gui::state::AppState;
-#[cfg(not(target_os = "windows"))]
-use crate::gui::theme::STATUS_WARNING;
+
 use crate::gui::theme::{
     BG_CARD, BG_WINDOW, STATUS_CONNECTED, STATUS_ERROR, TEXT_MUTED, border_subtle,
 };
@@ -244,11 +243,13 @@ pub fn run() -> anyhow::Result<()> {
     .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))
 }
 
+#[cfg(target_os = "windows")]
 struct ElevationErrorApp {
     message: String,
     retrying: bool,
 }
 
+#[cfg(target_os = "windows")]
 impl eframe::App for ElevationErrorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
@@ -260,28 +261,6 @@ impl eframe::App for ElevationErrorApp {
             );
             ui.add_space(10.0);
             ui.label(&self.message);
-
-            #[cfg(not(target_os = "windows"))]
-            {
-                ui.add_space(12.0);
-                ui.separator();
-                ui.add_space(8.0);
-                ui.colored_label(
-                    STATUS_WARNING,
-                    "O pkexec foi tentado diretamente; se não houver agente Polkit, use sudo no terminal.",
-                );
-                if let Some(hint) = platform::polkit_install_hint() {
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label("Instale um agente Polkit com:");
-                        ui.code(hint);
-                        if ui.small_button("Copiar").clicked() {
-                            ui.ctx().copy_text(hint.to_string());
-                        }
-                    });
-                }
-            }
-
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 if ui.button("Copiar mensagem de erro").clicked() {
@@ -300,6 +279,7 @@ impl eframe::App for ElevationErrorApp {
     }
 }
 
+#[cfg(target_os = "windows")]
 pub fn run_elevation_error(message: String) -> anyhow::Result<()> {
     let app_icon =
         eframe::icon_data::from_png_bytes(include_bytes!("../../packaging/linux/diver-down.png"))

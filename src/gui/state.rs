@@ -16,6 +16,10 @@ pub enum Msg {
         status: String,
         color_is_green: bool,
     },
+    AutostartDone {
+        enabled: bool,
+        error: Option<String>,
+    },
 }
 
 pub struct AppState {
@@ -104,6 +108,22 @@ impl AppState {
             .unwrap_or_default()
     }
 
+    pub fn spawn_stop_only(&mut self) {
+        let app_dir = self.app_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        self.installing = true;
+        std::thread::spawn(move || workers::run_stop_only(app_dir, tx));
+    }
+
+    pub fn spawn_autostart(&mut self, enabled: bool) {
+        let app_dir = self.app_dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        self.installing = true;
+        std::thread::spawn(move || workers::run_set_autostart(app_dir, enabled, tx));
+    }
+
     pub fn spawn_start_only(&mut self) {
         let app_dir = self.app_dir.clone();
         let (tx, rx) = std::sync::mpsc::channel();
@@ -148,7 +168,8 @@ impl AppState {
     }
 
     pub fn shutdown_and_exit(&mut self, ctx: &egui::Context) {
-        tunnel::stop_tunnel(&self.app_dir);
+        let app_dir = self.app_dir.clone();
+        std::thread::spawn(move || tunnel::stop_tunnel(&app_dir));
         self.exit_requested = true;
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
@@ -200,6 +221,28 @@ impl AppState {
                         self.installing = false;
                         self.profiles = profiles::list(&self.app_dir);
                         self.active_profile = profiles::active(&self.app_dir);
+                        finished = true;
+                    }
+                    Msg::AutostartDone { enabled, error } => {
+                        self.installing = false;
+                        match error {
+                            Some(error) => {
+                                self.autostart = !enabled;
+                                self.status_text =
+                                    format!("Falha ao configurar autostart: {error}");
+                                self.status_color = STATUS_ERROR;
+                                platform::log_event("autostart.error", error);
+                            }
+                            None => {
+                                self.autostart = enabled;
+                                self.status_text = if enabled {
+                                    "Inicialização automática ativada".into()
+                                } else {
+                                    "Inicialização automática desativada".into()
+                                };
+                                self.status_color = STATUS_CONNECTED;
+                            }
+                        }
                         finished = true;
                     }
                 }

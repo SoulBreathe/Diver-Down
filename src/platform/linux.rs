@@ -1,7 +1,7 @@
 //! Implementação específica do Linux: elevação, systemd e rotas.
 
 use anyhow::{Context, Result, bail};
-use std::io::{IsTerminal, Write};
+
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -36,43 +36,6 @@ fn preserved_display_env() -> Vec<(String, String)> {
         env.push(("GDK_BACKEND".to_string(), "wayland,x11".to_string()));
     }
     env
-}
-
-/// Retorna um comando de instalação adequado quando falta um agente Polkit.
-pub fn polkit_install_hint() -> Option<&'static str> {
-    if which("pacman") {
-        Some("sudo pacman -S --needed polkit-gnome")
-    } else if which("apt") {
-        Some("sudo apt install policykit-1-gnome")
-    } else if which("dnf") {
-        Some("sudo dnf install polkit-gnome")
-    } else if which("zypper") {
-        Some("sudo zypper install polkit-gnome")
-    } else {
-        None
-    }
-}
-
-/// Reinicia o aplicativo com privilégios de root.
-pub fn relaunch_elevated() -> Result<()> {
-    super::log_event(
-        "linux.elevation.pkexec",
-        "calling pkexec env with graphical session variables",
-    );
-    let current_exe = std::env::current_exe().context("could not find my own executable path")?;
-    let exe = elevated_executable(&current_exe)?;
-    let display_env = preserved_display_env();
-    let remaining_args: Vec<String> = std::env::args().skip(1).collect();
-
-    match try_pkexec(&exe, &display_env, &remaining_args) {
-        Ok(true) => return Ok(()),
-        Ok(false) => log_elevation_failure(
-            "pkexec could not find a Polkit authentication agent; falling back to sudo.",
-        ),
-        Err(e) => return Err(e),
-    }
-
-    fallback_to_terminal_sudo(&exe, &display_env)
 }
 
 /// Copia o AppImage para fora do mount FUSE antes de entregá-lo ao root.
@@ -146,6 +109,89 @@ fn elevated_executable(exe: &Path) -> Result<PathBuf> {
     result.map(|()| destination)
 }
 
+/// Executa uma ação privilegiada do próprio binário sob demanda.
+pub fn run_linux_helper_action(action: &str, app_dir: &Path) -> Result<()> {
+    const ACTIONS: &[&str] = &[
+        "start",
+        "stop",
+        "restart",
+        "autostart-enable",
+        "autostart-disable",
+    ];
+    if !ACTIONS.contains(&action) {
+        bail!("ação do helper Linux inválida: {action}");
+    }
+    if !app_dir.is_absolute() || !app_dir.is_dir() {
+        bail!("--app-dir precisa ser um diretório absoluto existente");
+    }
+
+    let current_exe = std::env::current_exe().context("could not find my own executable path")?;
+    let exe = elevated_executable(&current_exe)?;
+    let display_env = preserved_display_env();
+    let helper_args = vec![
+        "--linux-helper".to_string(),
+        action.to_string(),
+        "--app-dir".to_string(),
+        app_dir.to_string_lossy().into_owned(),
+    ];
+    match try_pkexec(&exe, &display_env, &helper_args)? {
+        true => Ok(()),
+        false => bail!("Nenhum agente Polkit gráfico foi encontrado; execute a ação com sudo."),
+    }
+}
+
+/// Valida argumentos e executa uma ação privilegiada do helper Linux.
+pub fn run_linux_helper(args: &[String]) -> Result<()> {
+    if !is_elevated() {
+        bail!("--linux-helper precisa ser executado com privilégios elevados");
+    }
+    let action = args.first().context("ação do helper Linux ausente")?;
+    let mut app_dir = None;
+    let mut index = 1;
+    while index < args.len() {
+        if args[index] != "--app-dir" || index + 1 >= args.len() || app_dir.is_some() {
+            bail!("argumentos do helper Linux inválidos");
+        }
+        app_dir = Some(PathBuf::from(&args[index + 1]));
+        index += 2;
+    }
+    if !matches!(action.as_str(), "autostart-disable") && app_dir.is_none() {
+        bail!("a ação do helper Linux exige --app-dir");
+    }
+    let app_dir = app_dir.unwrap_or_else(super::app_dir);
+    if !app_dir.is_absolute() || !app_dir.is_dir() {
+        bail!("--app-dir precisa ser um diretório absoluto existente");
+    }
+
+    match action.as_str() {
+        "start" => match crate::tunnel::start_tunnel(&app_dir, |_| {})? {
+            crate::tunnel::StartOutcome::Running | crate::tunnel::StartOutcome::AlreadyRunning => {
+                Ok(())
+            }
+            crate::tunnel::StartOutcome::RolledBack => {
+                bail!("o túnel foi revertido após falha de conectividade")
+            }
+            crate::tunnel::StartOutcome::FailedToStart => bail!("sing-box não iniciou"),
+        },
+        "stop" => {
+            crate::tunnel::stop_tunnel(&app_dir);
+            Ok(())
+        }
+        "restart" => match crate::tunnel::restart_tunnel(&app_dir, |_| {})? {
+            crate::tunnel::StartOutcome::Running | crate::tunnel::StartOutcome::AlreadyRunning => {
+                Ok(())
+            }
+            crate::tunnel::StartOutcome::RolledBack => {
+                bail!("o túnel foi revertido após falha de conectividade")
+            }
+            crate::tunnel::StartOutcome::FailedToStart => bail!("sing-box não iniciou"),
+        },
+        "autostart-enable" => set_autostart_impl(true, &app_dir),
+        "autostart-disable" => set_autostart_impl(false, &app_dir),
+        _ => bail!("ação do helper Linux inválida: {action}"),
+    }
+}
+
 /// Inicia o `pkexec` e verifica se a autenticação foi concluída.
 fn try_pkexec(
     exe: &Path,
@@ -180,6 +226,11 @@ fn try_pkexec(
                 );
                 return Ok(false);
             }
+            if status.code() == Some(126) {
+                bail!(
+                    "Autenticação cancelada ou execução privilegiada recusada pelo Polkit (status 126)"
+                );
+            }
             super::log_event("linux.elevation.pkexec.failed", format!("status={status}"));
             bail!(
                 "pkexec exited immediately with {status} (authentication likely failed or was cancelled)"
@@ -190,89 +241,6 @@ fn try_pkexec(
             return Ok(true);
         }
         std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
-/// Alternativa que solicita root por meio de um terminal e do `sudo`.
-fn fallback_to_terminal_sudo(exe: &Path, display_env: &[(String, String)]) -> Result<()> {
-    if std::io::stdin().is_terminal() {
-        let mut cmd = Command::new("sudo");
-        for (k, v) in display_env {
-            cmd.env(k, v);
-        }
-        cmd.arg("env");
-        for (k, v) in display_env {
-            cmd.arg(format!("{k}={v}"));
-        }
-        cmd.arg(exe)
-            .spawn()
-            .context("failed to launch sudo in the current terminal")?;
-        return Ok(());
-    }
-
-    let terminal = [
-        "x-terminal-emulator",
-        "ghostty",
-        "gnome-terminal",
-        "konsole",
-        "alacritty",
-        "kitty",
-        "xterm",
-    ]
-    .into_iter()
-    .find(|t| which(t));
-
-    match terminal {
-        Some(term) => {
-            let mut command = Command::new(term);
-            command.arg("-e").arg("sudo").arg("env");
-            for (key, value) in display_env {
-                command.arg(format!("{key}={value}"));
-            }
-            command
-                .arg(exe)
-                .spawn()
-                .with_context(|| format!("failed to launch sudo in {term}"))?;
-            Ok(())
-        }
-        None => {
-            let msg = format!(
-                "No polkit authentication agent and no terminal emulator found. \
-                 Run this binary manually with: sudo {}",
-                exe.display()
-            );
-            log_elevation_failure(&msg);
-            bail!(msg)
-        }
-    }
-}
-
-/// Registra falhas de elevação no console, em arquivo e nas notificações.
-fn log_elevation_failure(msg: &str) {
-    eprintln!("[diver-down] elevation: {msg}");
-
-    let log_path = super::app_dir().join("elevation.log");
-    if let Some(parent) = log_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log_path)
-    {
-        let _ = writeln!(f, "[{timestamp}] {msg}");
-    }
-
-    if which("notify-send") {
-        let _ = Command::new("notify-send")
-            .args(["-u", "critical", "Diver Down", msg])
-            .spawn();
     }
 }
 
@@ -417,9 +385,19 @@ pub fn autostart_enabled() -> bool {
 /// Registra ou remove o serviço systemd do autostart.
 pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
     if !is_elevated() {
-        bail!("autostart registration needs root; this should only be called after elevation");
+        return run_linux_helper_action(
+            if enable {
+                "autostart-enable"
+            } else {
+                "autostart-disable"
+            },
+            app_dir,
+        );
     }
+    set_autostart_impl(enable, app_dir)
+}
 
+fn set_autostart_impl(enable: bool, app_dir: &Path) -> Result<()> {
     let unit_path = systemd_unit_path();
 
     if !enable {
@@ -444,7 +422,7 @@ pub fn set_autostart(enable: bool, app_dir: &Path) -> Result<()> {
          [Service]\n\
          Type=simple\n\
          Environment=DIVER_DOWN_DIR={app_dir}\n\
-         ExecStart={exe} --tunnel-only\n\
+         ExecStart={exe} --linux-helper start --app-dir {app_dir}\n\
          WorkingDirectory={app_dir}\n\
          Restart=on-failure\n\
          RestartSec=5\n\

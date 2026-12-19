@@ -4,7 +4,7 @@ use crate::gui::theme::{
     ACCENT_MAGENTA, BG_CARD, METRIC_CYAN, STATUS_CONNECTED, STATUS_DISCONNECTED, STATUS_ERROR,
     STATUS_WARNING, TEXT_MUTED, TEXT_PRIMARY, border_subtle,
 };
-use crate::{singbox, tunnel};
+use crate::singbox;
 use eframe::egui;
 
 pub fn render_main_card(state: &mut AppState, telemetry: &TelemetryData, ui: &mut egui::Ui) {
@@ -35,11 +35,9 @@ pub fn render_main_card(state: &mut AppState, telemetry: &TelemetryData, ui: &mu
 
                 if response.clicked() && !state.installing {
                     if connected {
-                        tunnel::stop_tunnel(&state.app_dir);
-                        state.connected_since = None;
-                        state.status_text = "Túnel desligado".into();
+                        state.status_text = "Desligando o túnel...".into();
                         state.status_color = STATUS_WARNING;
-                        state.open_enabled = singbox::config_path(&state.app_dir).is_file();
+                        state.spawn_stop_only();
                     } else if singbox::config_path(&state.app_dir).is_file() {
                         state.status_text = "Iniciando o túnel...".into();
                         state.status_color = STATUS_WARNING;

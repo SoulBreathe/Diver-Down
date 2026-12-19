@@ -24,8 +24,10 @@ mod linux;
 use linux::{
     autostart_enabled as imp_autostart_enabled, default_interface as imp_default_interface,
     is_elevated as imp_is_elevated, launch_client as imp_launch_client,
-    relaunch_elevated as imp_relaunch_elevated, set_autostart as imp_set_autostart,
+    set_autostart as imp_set_autostart,
 };
+#[cfg(target_os = "linux")]
+pub use linux::{run_linux_helper, run_linux_helper_action};
 
 /// Retorna a pasta usada para binários, configurações e logs.
 /// No Windows fica ao lado do executável; no Linux usa o diretório local do XDG.
@@ -200,6 +202,7 @@ pub fn is_elevated() -> bool {
 }
 
 /// Reinicia o aplicativo com privilégios elevados e encerra o processo atual.
+#[cfg(target_os = "windows")]
 pub fn relaunch_elevated() -> anyhow::Result<()> {
     log_event("elevation.request", "requesting elevated process");
     let result = imp_relaunch_elevated();
@@ -265,10 +268,4 @@ pub fn launch_client(client: Client) -> bool {
         format!("client={client:?} launched={launched}"),
     );
     launched
-}
-
-/// Retorna um comando adequado para instalar um agente Polkit.
-#[cfg(not(target_os = "windows"))]
-pub fn polkit_install_hint() -> Option<&'static str> {
-    linux::polkit_install_hint()
 }

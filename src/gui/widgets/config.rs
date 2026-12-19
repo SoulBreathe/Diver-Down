@@ -46,23 +46,9 @@ pub fn render(state: &mut AppState, ui: &mut egui::Ui) {
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if toggle_switch(ui, &mut state.autostart).changed() {
-                        match platform::set_autostart(state.autostart, &state.app_dir) {
-                            Ok(()) => {
-                                state.status_text = if state.autostart {
-                                    "Inicialização automática ativada".into()
-                                } else {
-                                    "Inicialização automática desativada".into()
-                                };
-                                state.status_color = STATUS_CONNECTED;
-                            }
-                            Err(error) => {
-                                state.autostart = !state.autostart;
-                                state.status_text =
-                                    format!("Falha ao configurar autostart: {error}");
-                                state.status_color = STATUS_ERROR;
-                                platform::log_event("autostart.error", error.to_string());
-                            }
-                        }
+                        state.status_text = "Solicitando autenticação para o autostart...".into();
+                        state.status_color = STATUS_CONNECTED;
+                        state.spawn_autostart(state.autostart);
                     }
                 });
             });

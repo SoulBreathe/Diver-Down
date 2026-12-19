@@ -32,7 +32,7 @@ O aplicativo gera uma configuração do sing-box a partir de um arquivo `.conf` 
 
 A API local compatível com Clash fica restrita a `127.0.0.1:19090`. O worker de telemetria a utiliza para solicitar medições reais de latência pelo outbound `vpn` do sing-box. O aplicativo também valida com SHA-256 os arquivos baixados do sing-box e do Wintun antes da instalação.
 
-A criação do adaptador TUN e a alteração de rotas exigem elevação. O Windows usa UAC; o Linux usa `pkexec` e um fallback seguro para `sudo` com argumentos separados. No Linux, os clientes são relançados como o usuário da sessão gráfica.
+A criação do adaptador TUN, a alteração de rotas e o gerenciamento do serviço systemd exigem elevação. O Windows usa UAC. No Linux, a GUI sempre roda como o usuário comum da sessão gráfica, com acesso nativo ao Wayland, D-Bus e à bandeja; ela invoca o mesmo binário como um `--linux-helper` validado via `pkexec` apenas para essas ações privilegiadas do túnel/systemd. Discord e Equibop são abertos como o usuário da sessão.
 
 ## Recursos
 
@@ -102,7 +102,7 @@ Remova uma instalação de usuário com:
 ./packaging/linux/install.sh --uninstall
 ```
 
-A versão Linux precisa de um agente Polkit gráfico para exibir o pedido de elevação, como `polkit-gnome` ou `lxqt-policykit`. A bandeja do sistema também precisa da biblioteca de runtime `libayatana-appindicator`; o pacote Arch já declara essa dependência. No Debian/Ubuntu, instale o pacote equivalente da distribuição antes de executar o aplicativo.
+A GUI Linux roda sem root, portanto Wayland, o D-Bus da sessão e a bandeja funcionam no ambiente do usuário. O TUN, as rotas e o autostart systemd são elevados sob demanda por um `--linux-helper` validado através do `pkexec`. É necessário um agente Polkit gráfico para o pedido, como `polkit-gnome` ou `lxqt-policykit`. A bandeja do sistema também precisa da biblioteca de runtime `libayatana-appindicator`; o pacote Arch já declara essa dependência. No Debian/Ubuntu, instale o pacote equivalente da distribuição antes de executar o aplicativo.
 
 ### Arch Linux / AUR
 
@@ -134,7 +134,7 @@ inputs.diver-down = {
 inputs.diver-down.packages.${pkgs.system}.default
 ```
 
-Na primeira configuração, selecione um arquivo `.conf` do WireGuard. O Diver Down baixa o sing-box, cria a configuração TUN e inicia o túnel depois que a elevação é concluída. Os dados de runtime do Linux ficam em `~/.local/share/diver-down`.
+Na primeira configuração, selecione um arquivo `.conf` do WireGuard. O Diver Down baixa o sing-box e prepara a configuração como o usuário da sessão; depois, o helper privilegiado cria o TUN e inicia o túnel após a autenticação. Os dados de runtime do Linux ficam em `~/.local/share/diver-down`, com ownership do usuário.
 
 ## Compilação a partir do código
 
@@ -173,7 +173,7 @@ src/
   platform/
     mod.rs                Abstração multiplataforma
     windows.rs            UAC, ACLs, clientes, tarefas agendadas e APIs de rede
-    linux.rs              pkexec/sudo, systemd, clientes e rotas
+    linux.rs              helper pkexec, systemd, clientes e rotas
 packaging/
   linux/                  Arquivo desktop, ícone e script de instalação
   aur/PKGBUILD            Definição do pacote Arch Linux

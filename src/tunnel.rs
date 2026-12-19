@@ -48,6 +48,20 @@ pub fn refresh_interface_binding(app_dir: &Path) -> Result<()> {
 
 /// Inicia o túnel, aguarda o TUN e verifica a conectividade do sistema.
 pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
+    #[cfg(target_os = "linux")]
+    if !platform::is_elevated() {
+        platform::log_event(
+            "tunnel.helper.start",
+            "delegating tunnel start to pkexec helper",
+        );
+        platform::run_linux_helper_action("start", app_dir)?;
+        return Ok(if singbox::is_tunnel_running(app_dir) {
+            StartOutcome::Running
+        } else {
+            StartOutcome::FailedToStart
+        });
+    }
+
     platform::log_event(
         "tunnel.start.request",
         format!("app_dir={}", app_dir.display()),
@@ -171,6 +185,9 @@ pub fn start_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartO
 /// Reinicia o túnel para aplicar alterações no `config.json`.
 pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<StartOutcome> {
     platform::log_event("tunnel.restart", format!("app_dir={}", app_dir.display()));
+    #[cfg(target_os = "linux")]
+    stop_tunnel(app_dir);
+    #[cfg(not(target_os = "linux"))]
     singbox::stop_tunnel(app_dir);
     singbox::reset_oversized_log(app_dir);
     start_tunnel(app_dir, on_progress)
@@ -178,6 +195,19 @@ pub fn restart_tunnel(app_dir: &Path, on_progress: impl Fn(&str)) -> Result<Star
 
 /// Desliga o túnel por solicitação do usuário e impede que o monitor o reinicie.
 pub fn stop_tunnel(app_dir: &Path) {
+    #[cfg(target_os = "linux")]
+    if !platform::is_elevated() {
+        platform::log_event(
+            "tunnel.helper.stop",
+            "delegating tunnel stop to pkexec helper",
+        );
+        if let Err(error) = platform::run_linux_helper_action("stop", app_dir) {
+            platform::log_event("tunnel.helper.stop.failed", error.to_string());
+        }
+        TUNNEL_ENABLED.store(false, Ordering::Relaxed);
+        return;
+    }
+
     platform::log_event("tunnel.stop.request", "user or lifecycle requested stop");
     TUNNEL_ENABLED.store(false, Ordering::Relaxed);
     singbox::stop_tunnel(app_dir);
