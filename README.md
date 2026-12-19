@@ -40,7 +40,7 @@ Creating the TUN adapter and changing routes requires elevation. Windows uses UA
 - **Discord Phoenix support:** Process detection and standalone/update-based launching on Windows and Linux.
 - **Client restart before launch:** Prevents a client started during system boot from bypassing the intended tunnel routing.
 - **Profiles:** Import WireGuard configurations once and switch saved VPN profiles.
-- **Live telemetry:** Duration, download/upload rates from the TUN interface, active target/PIDs, WireGuard endpoint, and latency measured through the tunnel.
+- **Live telemetry:** Duration, download/upload rates from the TUN interface, active target/PIDs, WireGuard endpoint, and latency measured through the tunnel. The displayed latency is an end-to-end HTTP measurement through the tunnel, so it is normally higher than Discord voice's internal UDP ping.
 - **Diagnostics:** Collapsible live logs with copy and export actions.
 - **System tray:** Closing the window hides it instead of exiting. A left click or double left click restores and focuses the window; the right click opens the tray menu.
 - **Self-healing tunnel:** Connectivity checks and a background health monitor restart or roll back the tunnel when necessary.
@@ -55,6 +55,8 @@ Download the appropriate file from GitHub Releases:
 - **Windows portable build:** `Diver-Down-Portable-Windows.exe`
 - **Linux AppImage:** `Diver-Down-Linux.AppImage`
 - **Linux archive:** `diver-down-linux-amd64.tar.gz`
+- **Arch package:** `PKGBUILD` in `packaging/aur/`
+- **Nix Flake:** `flake.nix`
 
 The Windows installer registers the application and can create Start Menu/Desktop shortcuts. It also performs clean uninstall through Windows Control Panel or Settings, terminating the application and removing downloaded runtime binaries, profiles, logs, diagnostics, and configuration files.
 
@@ -75,13 +77,17 @@ iscc packaging\windows\diver-down.iss
 
 ### Linux
 
-Run the AppImage directly, or install the release archive with the included script:
+Run the AppImage directly, or install the release archive with `install.sh`. The script can be used from a checkout, downloaded as a release asset, or downloaded alone:
 
 ```sh
 chmod +x Diver-Down-Linux.AppImage
 ./Diver-Down-Linux.AppImage
 
 ./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
+
+curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.21/packaging/linux/install.sh -o install.sh
+chmod +x install.sh
+./install.sh --version 0.1.21
 ```
 
 For a system-wide installation:
@@ -94,6 +100,18 @@ Remove a user installation with:
 
 ```sh
 ./packaging/linux/install.sh --uninstall
+```
+
+The Linux build needs a graphical Polkit agent for the elevation prompt, such as `polkit-gnome` or `lxqt-policykit`. The system tray also needs the `libayatana-appindicator` runtime library; the Arch package declares it automatically. On Debian/Ubuntu, install the corresponding distribution package before running the app.
+
+### Arch Linux / AUR
+
+To build the included Arch package from the repository:
+
+```sh
+git clone https://github.com/SoulBreathe/Diver-Down.git
+cd Diver-Down/packaging/aur
+makepkg -si
 ```
 
 ### NixOS / Nix Flakes
@@ -159,7 +177,6 @@ src/
 packaging/
   linux/                  Desktop entry, icon, and installation script
   aur/PKGBUILD            Arch Linux package definition
-  flatpak/                Flatpak manifest skeleton
   appimage/build.sh       AppImage build script
   windows/*.iss           Inno Setup installer script
 assets/icon.ico           Windows multi-resolution executable icon
@@ -171,7 +188,7 @@ assets/icon.ico           Windows multi-resolution executable icon
 - On Linux, `stack=system` can make non-selected traffic appear on the TUN during classification before it is sent through `direct`.
 - The local Clash API is loopback-only but has no secret, so another local process could query or modify its exposed API. A port collision on `127.0.0.1:19090` can prevent sing-box from starting.
 - The Windows executable is not code-signed, so SmartScreen may show a warning.
-- Some Flatpak/Snap environments truncate Linux process names to the kernel `comm` limit of 15 characters.
+- Flatpak packaging is not supported: the app currently needs host Polkit access and a system-wide TUN adapter. Some Snap environments truncate Linux process names to the kernel `comm` limit of 15 characters.
 
 ## Contributing
 

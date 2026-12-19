@@ -89,9 +89,7 @@ jobs:
                       Baixe o arquivo adequado para o seu sistema:
 
                       - **Windows:** `Diver-Down-Setup.exe` (instalador) ou `Diver-Down-Portable-Windows.exe` (portátil).
-                      - **Linux:** `.AppImage` ou `install.sh`.
-
-                      O changelog desta versão será anexado abaixo automaticamente.
+                      - **Linux:** `Diver-Down-Linux.AppImage`, `diver-down-linux-amd64.tar.gz` (via `install.sh`), `PKGBUILD` (Arch) ou Nix Flake.
                   draft: false
                   prerelease: false
                   generate_release_notes: true
@@ -103,13 +101,12 @@ jobs:
                   files: |
                       packaging/appimage/Diver-Down-Linux.AppImage
                       diver-down-linux-amd64.tar.gz
+                      packaging/linux/install.sh
                   body: |
                       Baixe o arquivo adequado para o seu sistema:
 
                       - **Windows:** `Diver-Down-Setup.exe` (instalador) ou `Diver-Down-Portable-Windows.exe` (portátil).
-                      - **Linux:** `.AppImage` ou `install.sh`.
-
-                      O changelog desta versão será anexado abaixo automaticamente.
+                      - **Linux:** `Diver-Down-Linux.AppImage`, `diver-down-linux-amd64.tar.gz` (via `install.sh`), `PKGBUILD` (Arch) ou Nix Flake.
                   draft: false
                   prerelease: false
                   generate_release_notes: true

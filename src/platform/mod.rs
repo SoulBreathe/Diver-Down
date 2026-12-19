@@ -94,7 +94,7 @@ pub fn secure_file(_path: &std::path::Path) -> std::io::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o600))?;
-        Ok(())
+        linux_restore_user_ownership(_path)
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
@@ -117,11 +117,49 @@ pub fn secure_directory(_path: &std::path::Path) -> std::io::Result<()> {
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(_path, std::fs::Permissions::from_mode(0o700))?;
-        Ok(())
+        linux_restore_user_ownership(_path)
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
         Ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn linux_restore_user_ownership(path: &std::path::Path) -> std::io::Result<()> {
+    if !imp_is_elevated() {
+        return Ok(());
+    }
+    let identity = std::env::var("PKEXEC_UID")
+        .ok()
+        .filter(|uid| uid != "0")
+        .or_else(|| std::env::var("SUDO_UID").ok().filter(|uid| uid != "0"))
+        .or_else(|| std::env::var("SUDO_USER").ok());
+    let Some(identity) = identity else {
+        return Ok(());
+    };
+    let output = std::process::Command::new("getent")
+        .args(["passwd", &identity])
+        .output()?;
+    if !output.status.success() {
+        return Ok(());
+    }
+    let record = String::from_utf8_lossy(&output.stdout);
+    let fields: Vec<_> = record.trim().split(':').collect();
+    let Some(uid) = fields.get(2) else {
+        return Ok(());
+    };
+    let Some(gid) = fields.get(3) else {
+        return Ok(());
+    };
+    let status = std::process::Command::new("chown")
+        .arg(format!("{uid}:{gid}"))
+        .arg(path)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!("chown failed with {status}")))
     }
 }
 
@@ -144,13 +182,15 @@ pub fn log_event(event: &str, message: impl AsRef<str>) {
     let path = app_dir().join("events.log");
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
+        let _ = secure_directory(parent);
     }
     if let Ok(mut file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)
+        .open(&path)
     {
         let _ = file.write_all(line.as_bytes());
+        let _ = secure_file(&path);
     }
 }
 

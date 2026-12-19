@@ -67,6 +67,33 @@ TMP_DIR="$(mktemp -d)"
 cleanup() { rm -rf "$TMP_DIR"; }
 trap cleanup EXIT INT TERM
 
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+
+fetch_file() {
+    URL="$1"
+    DEST="$2"
+    if command -v curl >/dev/null 2>&1; then
+        curl --fail --location --retry 3 --output "$DEST" "$URL"
+    elif command -v wget >/dev/null 2>&1; then
+        wget --output-document="$DEST" "$URL"
+    else
+        echo "curl ou wget é necessário para obter os arquivos da instalação" >&2
+        exit 1
+    fi
+}
+
+asset_file() {
+    NAME="$1"
+    LOCAL="$SCRIPT_DIR/$NAME"
+    if [ -f "$LOCAL" ]; then
+        printf '%s\n' "$LOCAL"
+    else
+        DEST="$TMP_DIR/$NAME"
+        fetch_file "https://raw.githubusercontent.com/${REPO}/v${VERSION}/packaging/linux/${NAME}" "$DEST"
+        printf '%s\n' "$DEST"
+    fi
+}
+
 if [ -n "$SOURCE" ]; then
     case "$SOURCE" in
         /*|./*|../*) SOURCE_PATH="$SOURCE" ;;
@@ -86,21 +113,19 @@ else
         echo "curl ou wget é necessário para baixar o release" >&2
         exit 1
     }
-    if command -v curl >/dev/null 2>&1; then
-        curl --fail --location --retry 3 --output "$ARCHIVE" "$URL"
-    else
-        wget -O "$ARCHIVE" "$URL"
-    fi
+    fetch_file "$URL" "$ARCHIVE"
     tar -xzf "$ARCHIVE" -C "$TMP_DIR"
     BIN_SOURCE="$TMP_DIR/diver-down"
 fi
 
 [ -f "$BIN_SOURCE" ] || { echo "o pacote não contém o binário diver-down" >&2; exit 1; }
+DESKTOP_SOURCE="$(asset_file diver-down.desktop)"
+ICON_SOURCE="$(asset_file diver-down.png)"
 mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
 install -Dm755 "$BIN_SOURCE" "$BIN_PATH"
-install -Dm644 "$(dirname "$0")/diver-down.png" "$ICON_PATH"
+install -Dm644 "$ICON_SOURCE" "$ICON_PATH"
 sed "s|^Exec=.*|Exec=${BIN_PATH}|; s|^Icon=.*|Icon=${ICON_PATH}|" \
-    "$(dirname "$0")/diver-down.desktop" > "$DESKTOP_PATH"
+    "$DESKTOP_SOURCE" > "$DESKTOP_PATH"
 chmod 644 "$DESKTOP_PATH"
 
 echo "Diver Down instalado em ${BIN_PATH}"

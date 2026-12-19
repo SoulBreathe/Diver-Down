@@ -40,7 +40,7 @@ A criação do adaptador TUN e a alteração de rotas exigem elevação. O Windo
 - **Suporte ao Discord Phoenix:** Detecção de processos e abertura por atualizador ou instalação independente no Windows e Linux.
 - **Reinício do cliente antes da abertura:** Evita que um cliente iniciado durante o boot permaneça fora do roteamento pretendido pelo túnel.
 - **Perfis:** Importe configurações WireGuard e alterne entre perfis VPN salvos.
-- **Telemetria em tempo real:** Duração, taxas de download/upload pela interface TUN, alvo/PIDs ativos, endpoint WireGuard e latência medida pelo túnel.
+- **Telemetria em tempo real:** Duração, taxas de download/upload pela interface TUN, alvo/PIDs ativos, endpoint WireGuard e latência medida pelo túnel. A latência exibida é uma medição HTTP ponta a ponta pelo túnel, portanto normalmente é maior que o ping UDP interno da chamada de voz do Discord.
 - **Diagnósticos:** Logs recolhíveis em tempo real com ações para copiar e exportar.
 - **Bandeja do sistema:** Fechar a janela a oculta em vez de sair. Clique esquerdo ou duplo clique esquerdo restaura e foca a janela; clique direito abre o menu da bandeja.
 - **Auto-recuperação:** Verificações de conectividade e monitor em segundo plano reiniciam ou desfazem o túnel quando necessário.
@@ -55,6 +55,8 @@ Baixe o arquivo adequado na página de releases do GitHub:
 - **Executável portátil Windows:** `Diver-Down-Portable-Windows.exe`
 - **AppImage Linux:** `Diver-Down-Linux.AppImage`
 - **Arquivo Linux:** `diver-down-linux-amd64.tar.gz`
+- **Pacote Arch:** `PKGBUILD` em `packaging/aur/`
+- **Nix Flake:** `flake.nix`
 
 O instalador Windows registra o aplicativo e pode criar atalhos no Menu Iniciar e na Área de Trabalho. A desinstalação pelo Painel de Controle ou pelas Configurações do Windows também encerra o aplicativo e remove binários baixados em runtime, perfis, logs, diagnósticos e arquivos de configuração.
 
@@ -75,13 +77,17 @@ iscc packaging\windows\diver-down.iss
 
 ### Linux
 
-Execute o AppImage diretamente ou instale o arquivo da release com o script incluído:
+Execute o AppImage diretamente ou instale o arquivo da release com `install.sh`. O script pode ser usado a partir de um checkout, baixado como artefato da release ou baixado sozinho:
 
 ```sh
 chmod +x Diver-Down-Linux.AppImage
 ./Diver-Down-Linux.AppImage
 
 ./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
+
+curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.21/packaging/linux/install.sh -o install.sh
+chmod +x install.sh
+./install.sh --version 0.1.21
 ```
 
 Para instalar globalmente:
@@ -94,6 +100,18 @@ Remova uma instalação de usuário com:
 
 ```sh
 ./packaging/linux/install.sh --uninstall
+```
+
+A versão Linux precisa de um agente Polkit gráfico para exibir o pedido de elevação, como `polkit-gnome` ou `lxqt-policykit`. A bandeja do sistema também precisa da biblioteca de runtime `libayatana-appindicator`; o pacote Arch já declara essa dependência. No Debian/Ubuntu, instale o pacote equivalente da distribuição antes de executar o aplicativo.
+
+### Arch Linux / AUR
+
+Para compilar o pacote Arch incluído no repositório:
+
+```sh
+git clone https://github.com/SoulBreathe/Diver-Down.git
+cd Diver-Down/packaging/aur
+makepkg -si
 ```
 
 ### NixOS / Nix Flakes
@@ -159,7 +177,6 @@ src/
 packaging/
   linux/                  Arquivo desktop, ícone e script de instalação
   aur/PKGBUILD            Definição do pacote Arch Linux
-  flatpak/                Esqueleto do manifesto Flatpak
   appimage/build.sh       Script de geração do AppImage
   windows/*.iss           Script do instalador Inno Setup
 assets/icon.ico           Ícone Windows multi-resolução do executável
@@ -171,7 +188,7 @@ assets/icon.ico           Ícone Windows multi-resolução do executável
 - No Linux, `stack=system` pode fazer tráfego não selecionado aparecer na TUN durante a classificação antes de sair pelo outbound `direct`.
 - A API Clash local fica somente no loopback, mas não possui `secret`; outro processo local pode consultar ou alterar a API exposta. Uma colisão na porta `127.0.0.1:19090` pode impedir o sing-box de iniciar.
 - O executável Windows ainda não possui assinatura de código, portanto o SmartScreen pode exibir um alerta.
-- Alguns ambientes Flatpak/Snap truncam nomes de processos Linux no limite de 15 caracteres do campo `comm` do kernel.
+- O empacotamento Flatpak não é suportado: o aplicativo precisa de acesso ao Polkit do host e de um adaptador TUN do sistema. Alguns ambientes Snap truncam nomes de processos Linux no limite de 15 caracteres do campo `comm` do kernel.
 
 ## Contribuindo
 

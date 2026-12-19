@@ -72,14 +72,36 @@ pub fn relaunch_elevated() -> Result<()> {
 
 /// Copia o AppImage para fora do mount FUSE antes de entregá-lo ao root.
 fn elevated_executable(exe: &Path) -> Result<PathBuf> {
-    let destination = std::env::temp_dir().join("diver-down-elevated");
+    let private_dir = std::env::temp_dir().join("diver-down-elevated");
+    let destination = private_dir.join("diver-down");
     let running_from_appimage =
         std::env::var_os("APPIMAGE").is_some() || exe.starts_with("/tmp/.mount_");
     if !running_from_appimage || exe == destination {
         return Ok(exe.to_path_buf());
     }
-    let staging = std::env::temp_dir().join(format!(
-        ".diver-down-elevated-{}-{}",
+
+    if private_dir.is_file() {
+        let _ = std::fs::remove_file(&private_dir);
+    }
+    std::fs::create_dir_all(&private_dir)
+        .with_context(|| format!("creating {}", private_dir.display()))?;
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&private_dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    if let Ok(entries) = std::fs::read_dir(&private_dir) {
+        for entry in entries.flatten() {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".diver-down-")
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+    let staging = private_dir.join(format!(
+        ".diver-down-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -528,7 +550,8 @@ fn user_path(user: &TargetUser) -> String {
     // Inclui locais nativos e instalações do usuário sem depender do PATH do
     // root, que costuma ser diferente depois do pkexec.
     format!(
-        "{}/.local/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
+        "{}/.local/bin:{}/.nix-profile/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
+        user.home.display(),
         user.home.display()
     )
 }
@@ -574,36 +597,25 @@ fn log_tail(path: &Path) -> String {
 }
 
 fn stop_existing_client(user: &TargetUser, client: super::Client) {
-    let processes: &[&str] = match client {
-        super::Client::Discord => &[
-            "discord-phoenix",
-            "DiscordDevelopment",
-            "DiscordCanary",
-            "DiscordPTB",
-            "discord",
-            "Discord",
-        ],
-        super::Client::Equibop => &["equibop", "Equibop"],
+    let pattern = match client {
+        // -f também cobre wrappers do Nix, cujo `comm` pode aparecer truncado
+        // como `.Discord-wrappe` ou `.equibop-wrappe`.
+        super::Client::Discord => "discord|discord-phoenix",
+        super::Client::Equibop => "equibop",
     };
-    let mut terminated = Vec::new();
-
-    for process in processes {
-        let result = Command::new("pkill")
-            .args(["-u", &user.username, "-x", process])
-            .status();
-        if result.as_ref().is_ok_and(|status| status.success()) {
-            terminated.push(*process);
-        }
-    }
+    let terminated = Command::new("pkill")
+        .args(["-u", &user.username, "-f", "-i", "--", pattern])
+        .status()
+        .is_ok_and(|status| status.success());
 
     super::log_event(
         "linux.client.kill_existing",
         format!(
-            "client={client:?} username={} terminated={terminated:?}",
+            "client={client:?} username={} pattern={pattern} terminated={terminated}",
             user.username
         ),
     );
-    if !terminated.is_empty() {
+    if terminated {
         std::thread::sleep(Duration::from_millis(500));
     }
 }
@@ -726,6 +738,7 @@ fn spawn_desktop_command(
         .create(true)
         .append(true)
         .open(&log_path)?;
+    super::secure_file(&log_path)?;
     let error_log = log.try_clone()?;
     let runtime_dir = format!("/run/user/{}", user.uid);
     let dbus = format!("unix:path={runtime_dir}/bus");
