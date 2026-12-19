@@ -1,5 +1,7 @@
 use eframe::egui;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(target_os = "linux")]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     Arc, Mutex,
@@ -22,6 +24,7 @@ struct TrayShared {
     actions: Mutex<Receiver<TrayAction>>,
     shutdown_requested: AtomicBool,
     shutdown_on_drop: AtomicBool,
+    #[cfg(target_os = "linux")]
     stopped: AtomicBool,
 }
 
@@ -263,7 +266,6 @@ impl SystemTray {
                     actions: Mutex::new(rx),
                     shutdown_requested: AtomicBool::new(false),
                     shutdown_on_drop: AtomicBool::new(true),
-                    stopped: AtomicBool::new(false),
                 }),
             },
         })
@@ -296,14 +298,13 @@ impl TrayHandle {
     }
 
     pub fn shutdown(&self) {
-        if self.shared.shutdown_requested.swap(true, Ordering::AcqRel) {
-            return;
+        if !self.shared.shutdown_requested.swap(true, Ordering::AcqRel) {
+            #[cfg(target_os = "linux")]
+            gtk::glib::idle_add(|| {
+                gtk::main_quit();
+                gtk::glib::ControlFlow::Break
+            });
         }
-        #[cfg(target_os = "linux")]
-        gtk::glib::idle_add(|| {
-            gtk::main_quit();
-            gtk::glib::ControlFlow::Break
-        });
     }
 
     #[cfg(target_os = "linux")]

@@ -18,6 +18,7 @@ use crate::gui::tray::{SystemTray, TrayAction, TrayHandle};
 use crate::{platform, tunnel};
 use eframe::egui;
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -25,16 +26,22 @@ use std::time::Duration;
 struct DiverDownApp {
     state: AppState,
     diagnostics_open: bool,
+    #[cfg(target_os = "linux")]
     hidden_to_tray: Arc<AtomicBool>,
     window_hidden_to_tray: bool,
     exit_confirmation_open: bool,
 }
 
 impl DiverDownApp {
-    fn new(app_dir: PathBuf, egui_ctx: &egui::Context, hidden_to_tray: Arc<AtomicBool>) -> Self {
+    fn new(
+        app_dir: PathBuf,
+        egui_ctx: &egui::Context,
+        #[cfg(target_os = "linux")] hidden_to_tray: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             state: AppState::new(app_dir, egui_ctx),
             diagnostics_open: false,
+            #[cfg(target_os = "linux")]
             hidden_to_tray,
             window_hidden_to_tray: false,
             exit_confirmation_open: false,
@@ -331,8 +338,10 @@ pub fn run() -> anyhow::Result<()> {
             .with_icon(app_icon),
         ..Default::default()
     };
+    #[cfg(target_os = "linux")]
     let hidden_to_tray = Arc::new(AtomicBool::new(false));
     let tray_holder = Arc::new(Mutex::new(None::<TrayHandle>));
+    #[cfg(target_os = "linux")]
     let hidden_for_app = Arc::clone(&hidden_to_tray);
     let holder_for_app = Arc::clone(&tray_holder);
 
@@ -341,7 +350,10 @@ pub fn run() -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             theme::configure_theme(&cc.egui_ctx);
+            #[cfg(target_os = "linux")]
             let app = DiverDownApp::new(app_dir, &cc.egui_ctx, hidden_for_app);
+            #[cfg(not(target_os = "linux"))]
+            let app = DiverDownApp::new(app_dir, &cc.egui_ctx);
             if let Some(tray) = &app.state.tray
                 && let Ok(mut holder) = holder_for_app.lock()
             {
