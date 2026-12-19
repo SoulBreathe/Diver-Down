@@ -168,6 +168,9 @@ impl AppState {
     }
 
     pub fn shutdown_and_exit(&mut self, ctx: &egui::Context) {
+        if let Some(tray) = &self.tray {
+            tray.shutdown();
+        }
         let app_dir = self.app_dir.clone();
         std::thread::spawn(move || tunnel::stop_tunnel(&app_dir));
         self.exit_requested = true;
