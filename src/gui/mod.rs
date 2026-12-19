@@ -14,22 +14,26 @@ use crate::gui::state::AppState;
 use crate::gui::theme::{
     BG_CARD, BG_WINDOW, STATUS_CONNECTED, STATUS_ERROR, TEXT_MUTED, border_subtle,
 };
-use crate::gui::tray::{SystemTray, TrayAction};
+use crate::gui::tray::{SystemTray, TrayAction, TrayHandle};
 use crate::{platform, tunnel};
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 struct DiverDownApp {
     state: AppState,
     diagnostics_open: bool,
+    hidden_to_tray: Arc<AtomicBool>,
 }
 
 impl DiverDownApp {
-    fn new(app_dir: PathBuf, egui_ctx: &egui::Context) -> Self {
+    fn new(app_dir: PathBuf, egui_ctx: &egui::Context, hidden_to_tray: Arc<AtomicBool>) -> Self {
         Self {
             state: AppState::new(app_dir, egui_ctx),
             diagnostics_open: false,
+            hidden_to_tray,
         }
     }
 
@@ -48,6 +52,19 @@ impl DiverDownApp {
 
         let close_requested = ctx.input(|input| input.viewport().close_requested());
         if close_requested && !self.state.exit_requested && self.state.tray.is_some() {
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                if let Some(tray) = &self.state.tray {
+                    tray.detach();
+                }
+                self.hidden_to_tray.store(true, Ordering::Release);
+                platform::log_event(
+                    "tray.window_closed_wayland",
+                    "Wayland window closed; waiting for the tray action",
+                );
+                return;
+            }
+
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
             platform::log_event(
@@ -231,16 +248,68 @@ pub fn run() -> anyhow::Result<()> {
             .with_icon(app_icon),
         ..Default::default()
     };
+    let hidden_to_tray = Arc::new(AtomicBool::new(false));
+    let tray_holder = Arc::new(Mutex::new(None::<TrayHandle>));
+    let hidden_for_app = Arc::clone(&hidden_to_tray);
+    let holder_for_app = Arc::clone(&tray_holder);
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "Diver Down",
         options,
         Box::new(move |cc| {
             theme::configure_theme(&cc.egui_ctx);
-            Ok(Box::new(DiverDownApp::new(app_dir, &cc.egui_ctx)))
+            let app = DiverDownApp::new(app_dir, &cc.egui_ctx, hidden_for_app);
+            if let Some(tray) = &app.state.tray
+                && let Ok(mut holder) = holder_for_app.lock()
+            {
+                holder.replace(tray.handle());
+            }
+            Ok(Box::new(app))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"))
+    .map_err(|e| anyhow::anyhow!("Erro da GUI: {e}"));
+
+    #[cfg(target_os = "linux")]
+    if hidden_to_tray.load(Ordering::Acquire)
+        && let Ok(mut holder) = tray_holder.lock()
+        && let Some(tray) = holder.take()
+    {
+        wait_for_wayland_tray(tray);
+    }
+
+    result
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_wayland_tray(tray: TrayHandle) {
+    loop {
+        if let Some(action) = tray.poll_action() {
+            tray.shutdown_and_wait();
+            match action {
+                TrayAction::Show => match std::env::current_exe() {
+                    Ok(exe) => {
+                        if let Err(error) = std::process::Command::new(exe).spawn() {
+                            platform::log_event(
+                                "tray.reopen.failed",
+                                format!("could not reopen GUI: {error}"),
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        platform::log_event(
+                            "tray.reopen.failed",
+                            format!("could not locate GUI executable: {error}"),
+                        );
+                    }
+                },
+                TrayAction::Quit => {
+                    platform::log_event("tray.quit", "application exited from the tray");
+                }
+            }
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[cfg(target_os = "windows")]

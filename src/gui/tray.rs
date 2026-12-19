@@ -1,5 +1,10 @@
 use eframe::egui;
-use std::sync::mpsc::{self, Receiver};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{
+    Arc, Mutex,
+    mpsc::{self, Receiver},
+};
 use std::thread;
 use std::time::Duration;
 #[cfg(not(target_os = "linux"))]
@@ -13,36 +18,58 @@ pub enum TrayAction {
     Quit,
 }
 
+struct TrayShared {
+    actions: Mutex<Receiver<TrayAction>>,
+    shutdown_requested: AtomicBool,
+    shutdown_on_drop: AtomicBool,
+    stopped: AtomicBool,
+}
+
+#[derive(Clone)]
+pub struct TrayHandle {
+    shared: Arc<TrayShared>,
+}
+
 pub struct SystemTray {
     #[cfg(not(target_os = "linux"))]
     _icon: TrayIcon,
-    actions: Receiver<TrayAction>,
+    handle: TrayHandle,
 }
 
 impl SystemTray {
-    pub fn new(ctx: egui::Context) -> anyhow::Result<Self> {
+    pub fn new(ctx: egui::Context, app_dir: &Path) -> anyhow::Result<Self> {
         #[cfg(target_os = "linux")]
         {
-            Self::new_linux(ctx)
+            Self::new_linux(ctx, app_dir)
         }
 
         #[cfg(not(target_os = "linux"))]
         {
+            let _ = app_dir;
             Self::new_native(ctx)
         }
     }
 
     #[cfg(target_os = "linux")]
-    fn new_linux(ctx: egui::Context) -> anyhow::Result<Self> {
+    fn new_linux(ctx: egui::Context, app_dir: &Path) -> anyhow::Result<Self> {
         let (action_tx, action_rx) = mpsc::channel();
+        let shared = Arc::new(TrayShared {
+            actions: Mutex::new(action_rx),
+            shutdown_requested: AtomicBool::new(false),
+            shutdown_on_drop: AtomicBool::new(true),
+            stopped: AtomicBool::new(false),
+        });
+        let thread_shared = Arc::clone(&shared);
         let (ready_tx, ready_rx) = mpsc::channel();
         let show_ctx = ctx.clone();
+        let app_dir = app_dir.to_path_buf();
 
         thread::Builder::new()
             .name("linux-tray".into())
             .spawn(move || {
                 let result = (|| -> anyhow::Result<()> {
                     gtk::init().map_err(|error| anyhow::anyhow!("GTK indisponível: {error}"))?;
+                    let temp_dir = tray_temp_dir(&app_dir)?;
 
                     let menu = Menu::new();
                     let show = MenuItem::new("Abrir Diver Down", true, None);
@@ -56,6 +83,7 @@ impl SystemTray {
                     let quit_id = quit.id().clone();
                     let tray = TrayIconBuilder::new()
                         .with_id("diver-down")
+                        .with_temp_dir_path(temp_dir)
                         .with_menu_on_left_click(false)
                         .with_tooltip("Diver Down")
                         .with_menu(Box::new(menu))
@@ -123,6 +151,7 @@ impl SystemTray {
                     Ok(())
                 })();
 
+                thread_shared.stopped.store(true, Ordering::Release);
                 if let Err(error) = result {
                     let _ = ready_tx.send(Err(error.to_string()));
                 }
@@ -137,7 +166,9 @@ impl SystemTray {
                     "tray.ready",
                     "Linux tray thread and GTK main loop ready",
                 );
-                Ok(Self { actions: action_rx })
+                Ok(Self {
+                    handle: TrayHandle { shared },
+                })
             }
             Ok(Err(error)) => {
                 crate::platform::log_event(
@@ -227,29 +258,102 @@ impl SystemTray {
         crate::platform::log_event("tray.ready", "tray icon ready");
         Ok(Self {
             _icon: tray,
-            actions: rx,
+            handle: TrayHandle {
+                shared: Arc::new(TrayShared {
+                    actions: Mutex::new(rx),
+                    shutdown_requested: AtomicBool::new(false),
+                    shutdown_on_drop: AtomicBool::new(true),
+                    stopped: AtomicBool::new(false),
+                }),
+            },
         })
     }
 
     pub fn poll_action(&self) -> Option<TrayAction> {
-        self.actions.try_recv().ok()
+        self.handle.poll_action()
+    }
+
+    pub fn handle(&self) -> TrayHandle {
+        self.handle.clone()
     }
 
     pub fn shutdown(&self) {
+        self.handle.shutdown();
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn detach(&self) {
+        self.handle
+            .shared
+            .shutdown_on_drop
+            .store(false, Ordering::Release);
+    }
+}
+
+impl TrayHandle {
+    pub fn poll_action(&self) -> Option<TrayAction> {
+        self.shared.actions.lock().ok()?.try_recv().ok()
+    }
+
+    pub fn shutdown(&self) {
+        if self.shared.shutdown_requested.swap(true, Ordering::AcqRel) {
+            return;
+        }
         #[cfg(target_os = "linux")]
-        {
-            gtk::glib::idle_add(|| {
-                gtk::main_quit();
-                gtk::glib::ControlFlow::Break
-            });
+        gtk::glib::idle_add(|| {
+            gtk::main_quit();
+            gtk::glib::ControlFlow::Break
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn shutdown_and_wait(&self) {
+        self.shutdown();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !self.shared.stopped.load(Ordering::Acquire) && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
         }
     }
 }
 
 impl Drop for SystemTray {
     fn drop(&mut self) {
-        self.shutdown();
+        if self.handle.shared.shutdown_on_drop.load(Ordering::Acquire) {
+            self.shutdown();
+        }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn tray_temp_dir(app_dir: &Path) -> anyhow::Result<PathBuf> {
+    let uid = std::process::Command::new("id")
+        .arg("-u")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .filter(|uid| !uid.is_empty())
+        .unwrap_or_else(|| "user".to_string());
+
+    let runtime_dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
+    if let Some(runtime_dir) = runtime_dir {
+        let candidate = runtime_dir.join(format!("diver-down-tray-{uid}"));
+        if ensure_private_dir(&candidate).is_ok() {
+            return Ok(candidate);
+        }
+    }
+
+    let fallback = app_dir.join("tray");
+    ensure_private_dir(&fallback)?;
+    Ok(fallback)
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_private_dir(path: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(path)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    Ok(())
 }
 
 fn tray_icon_rgba() -> anyhow::Result<Vec<u8>> {

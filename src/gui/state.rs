@@ -79,7 +79,7 @@ impl AppState {
             last_process_check: Instant::now(),
             diagnostic_text: String::new(),
             last_diagnostic_refresh: Instant::now() - Duration::from_secs(5),
-            tray: match SystemTray::new(egui_ctx.clone()) {
+            tray: match SystemTray::new(egui_ctx.clone(), &app_dir) {
                 Ok(tray) => Some(tray),
                 Err(error) => {
                     platform::log_event("tray.unavailable", format!("tray unavailable: {error}"));
