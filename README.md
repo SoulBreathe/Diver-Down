@@ -1,101 +1,101 @@
 <div align="center">
-  <img src="assets/Banner.jpg" alt="Diver Down Banner" />
+  <img src="assets/Banner.jpg" alt="Banner do Diver Down" />
   <br />
   <br />
-  <p><strong>Languages:</strong> English (this file) | <a href="README.pt-BR.md">Português (Brasil)</a></p>
+  <p><b>Idiomas:</b> Português (Brasil) (este arquivo) | <a href="README.en.md">English</a></p>
 </div>
 
 # Diver Down
 
-**Send only Discord through a WireGuard VPN. Keep everything else on your normal connection.**
+**Envie apenas o Discord por uma VPN WireGuard. Mantenha todo o resto na sua conexão normal.**
 
-Diver Down is a lightweight Rust desktop application for Windows and Linux. It uses sing-box to route selected Discord-family traffic through a WireGuard server while the rest of the system continues to use the normal network connection. The interface is built with [egui](https://github.com/emilk/egui).
+O Diver Down é um aplicativo desktop leve, desenvolvido em Rust para Windows e Linux. Ele usa sing-box para rotear o tráfego selecionado da família Discord por um servidor WireGuard, enquanto o restante do sistema continua usando a conexão normal. A interface é construída com [egui](https://github.com/emilk/egui).
 
-## Table of Contents
+## Sumário
 
-- [Why use it?](#why-use-it)
-- [Quick start](#quick-start)
-- [Supported clients](#supported-clients)
-- [Features](#features)
-- [Installation](#installation)
-- [How it works](#how-it-works)
-- [Security and privileges](#security-and-privileges)
-- [Troubleshooting](#troubleshooting)
-- [Building from source](#building-from-source)
-- [Project structure](#project-structure)
-- [Known limitations](#known-limitations)
-- [Contributing](#contributing)
-- [License](#license)
+- [Por que usar?](#por-que-usar)
+- [Início rápido](#início-rápido)
+- [Clientes suportados](#clientes-suportados)
+- [Recursos](#recursos)
+- [Instalação](#instalação)
+- [Como funciona](#como-funciona)
+- [Segurança e privilégios](#segurança-e-privilégios)
+- [Solução de problemas](#solução-de-problemas)
+- [Compilação a partir do código](#compilação-a-partir-do-código)
+- [Estrutura do projeto](#estrutura-do-projeto)
+- [Limitações conhecidas](#limitações-conhecidas)
+- [Contribuindo](#contribuindo)
+- [Licença](#licença)
 
-## Why use it?
+## Por que usar?
 
-A full-tunnel VPN sends every application through the VPN. Diver Down creates the `diver-down` TUN interface and applies process-based split tunneling instead.
+Uma VPN de túnel completo envia todos os aplicativos pela VPN. O Diver Down cria a interface TUN `diver-down` e aplica split-tunnel baseado em processos.
 
-| Traffic                | Route                                            | Result                                                                              |
-| ---------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------- |
-| Discord-family clients | TUN `diver-down` to the WireGuard `vpn` outbound | Selected traffic uses the VPN.                                                      |
-| Everything else        | Physical interface to the `direct` outbound      | Browsers, games, downloads and other applications keep using the normal connection. |
+| Tráfego                     | Rota                                             | Resultado                                                                             |
+| --------------------------- | ------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| Clientes da família Discord | TUN `diver-down` para o outbound WireGuard `vpn` | O tráfego selecionado usa a VPN.                                                      |
+| Todo o resto                | Interface física para o outbound `direct`        | Navegadores, jogos, downloads e outros aplicativos continuam usando a conexão normal. |
 
-## Quick start
+## Início rápido
 
-1. Download the appropriate artifact from the [GitHub Releases page](https://github.com/SoulBreathe/Diver-Down/releases).
-2. Install or start Diver Down using the instructions in [Installation](#installation).
-3. Open the application and select a WireGuard `.conf` file when prompted.
-4. Choose a saved profile and connect the tunnel.
-5. Use **Open Discord** or **Open Equibop** so the selected client starts after the tunnel is ready.
+1. Baixe o artefato adequado na [página de Releases do GitHub](https://github.com/SoulBreathe/Diver-Down/releases).
+2. Instale ou inicie o Diver Down seguindo as instruções em [Instalação](#instalação).
+3. Abra o aplicativo e selecione um arquivo `.conf` do WireGuard quando solicitado.
+4. Escolha um perfil salvo e conecte o túnel.
+5. Use **Abrir Discord** ou **Abrir Equibop** para iniciar o cliente selecionado depois que o túnel estiver pronto.
 
-## Supported clients
+## Clientes suportados
 
-The process matcher recognizes the following clients:
+O filtro de processos reconhece os seguintes clientes:
 
-| Client               | Supported variants                                                 |
-| -------------------- | ------------------------------------------------------------------ |
-| Discord              | Stable, Canary, PTB, Development and Discord Phoenix               |
-| Equibop              | Equibop desktop client                                             |
-| Vencord and Equicord | Installations exposing their own process name or a Discord process |
-| Vesktop              | Vesktop desktop client                                             |
+| Cliente            | Variantes suportadas                                                          |
+| ------------------ | ----------------------------------------------------------------------------- |
+| Discord            | Stable, Canary, PTB, Development e Discord Phoenix                            |
+| Equibop            | Cliente desktop Equibop                                                       |
+| Vencord e Equicord | Instalações que expõem seu próprio nome de processo ou um processo do Discord |
+| Vesktop            | Cliente desktop Vesktop                                                       |
 
-### Why does Open Discord or Open Equibop restart only the selected client?
+### Por que Abrir Discord ou Abrir Equibop reinicia apenas o cliente selecionado?
 
-The action first terminates older instances of the selected client, waits briefly for Electron or Phoenix locks to be released, and then starts that client again. This ensures that the new process is created after the tunnel is ready without interrupting another supported client. Opening Discord does not terminate Equibop, and opening Equibop does not terminate Discord.
+A ação primeiro encerra as instâncias antigas do cliente selecionado, aguarda brevemente a liberação dos locks do Electron ou Phoenix e então inicia esse cliente novamente. Isso garante que o novo processo seja criado depois que o túnel estiver pronto sem interromper outro cliente suportado. Abrir o Discord não encerra o Equibop, e abrir o Equibop não encerra o Discord.
 
-## Features
+## Recursos
 
-- **Discord split tunnel:** Voice, video, screen sharing and UDP traffic for the selected clients.
-- **Discord Phoenix support:** Process detection and standalone or updater-based launching on Windows and Linux.
-- **Client restart before launch:** Helps prevent a client started during system boot from bypassing the intended process routing.
-- **Profiles:** Import WireGuard configurations once and switch between saved VPN profiles.
-- **Live telemetry:** Tunnel duration, download and upload rates, active targets and PIDs, WireGuard endpoint and latency measured through the tunnel.
-- **Diagnostics:** Collapsible live logs with copy and export actions.
-- **System tray:** Closing the window hides it when the tray is available; the tray can restore and focus the window or open its context menu.
-- **Self-healing tunnel:** Connectivity checks and a background health monitor can restart or roll back the tunnel when necessary.
-- **Autostart:** Scheduled Task integration on Windows and systemd integration on Linux.
-- **Protected files:** Configuration and profile files use restrictive permissions appropriate to each operating system.
-- **Exit confirmation:** When the tunnel is active, **Disconnect and exit**, **Exit keeping the tunnel active** and **Cancel** make the consequence of closing the GUI explicit.
+- **Split-tunnel do Discord:** Voz, vídeo, compartilhamento de tela e tráfego UDP dos clientes selecionados.
+- **Suporte ao Discord Phoenix:** Detecção de processos e abertura por atualizador ou instalação independente no Windows e Linux.
+- **Reinício do cliente antes da abertura:** Ajuda a evitar que um cliente iniciado durante o boot escape do roteamento por processo pretendido.
+- **Perfis:** Importe configurações WireGuard uma vez e alterne entre perfis VPN salvos.
+- **Telemetria em tempo real:** Duração do túnel, taxas de download e upload, alvos e PIDs ativos, endpoint WireGuard e latência medida pelo túnel.
+- **Diagnósticos:** Logs recolhíveis em tempo real com ações para copiar e exportar.
+- **Bandeja do sistema:** Fechar a janela a oculta quando a bandeja está disponível; a bandeja pode restaurar e focar a janela ou abrir seu menu de contexto.
+- **Auto-recuperação do túnel:** Verificações de conectividade e um monitor em segundo plano podem reiniciar ou desfazer o túnel quando necessário.
+- **Inicialização automática:** Integração com Tarefa Agendada no Windows e systemd no Linux.
+- **Arquivos protegidos:** Arquivos de configuração e perfis usam permissões restritivas adequadas a cada sistema operacional.
+- **Confirmação de saída:** Quando o túnel está ativo, **Desconectar e sair**, **Sair mantendo o túnel ativo** e **Cancelar** deixam explícita a consequência de fechar a GUI.
 
-> The displayed latency is an end-to-end HTTP measurement through the tunnel. It is therefore normally higher than the internal UDP ping shown by Discord voice.
+> A latência exibida é uma medição HTTP ponta a ponta pelo túnel. Por isso, normalmente é maior que o ping UDP interno exibido pelo Discord em chamadas de voz.
 
-## Installation
+## Instalação
 
-### Release artifacts
+### Artefatos da release
 
-| Platform      | Artifact                          | Use                                                    |
-| ------------- | --------------------------------- | ------------------------------------------------------ |
-| Windows       | `Diver-Down-Setup.exe`            | Installer with normal Windows UAC elevation.           |
-| Windows       | `Diver-Down-Portable-Windows.exe` | Portable executable without installation.              |
-| Linux         | `Diver-Down-Linux.AppImage`       | Run directly without a system installation.            |
-| Linux         | `diver-down-linux-amd64.tar.gz`   | Install with `install.sh` or use the extracted binary. |
-| Linux         | `install.sh`                      | Standalone installer script for the Linux archive.     |
-| Arch Linux    | `packaging/aur/PKGBUILD`          | Build the package with `makepkg`.                      |
-| NixOS and Nix | `flake.nix`                       | Build or run the package with Nix Flakes.              |
+| Plataforma  | Artefato                          | Uso                                                     |
+| ----------- | --------------------------------- | ------------------------------------------------------- |
+| Windows     | `Diver-Down-Setup.exe`            | Instalador com a elevação UAC normal do Windows.        |
+| Windows     | `Diver-Down-Portable-Windows.exe` | Executável portátil sem instalação.                     |
+| Linux       | `Diver-Down-Linux.AppImage`       | Execução direta sem instalação no sistema.              |
+| Linux       | `diver-down-linux-amd64.tar.gz`   | Instalação com `install.sh` ou uso do binário extraído. |
+| Linux       | `install.sh`                      | Script avulso para instalar o arquivo Linux.            |
+| Arch Linux  | `packaging/aur/PKGBUILD`          | Compilação do pacote com `makepkg`.                     |
+| NixOS e Nix | `flake.nix`                       | Compilação ou execução do pacote com Nix Flakes.        |
 
 ### Windows
 
-Download `Diver-Down-Setup.exe` from the release page and run it with the normal UAC prompt. The portable executable can be run directly when an installation is not desired.
+Baixe `Diver-Down-Setup.exe` na página da release e execute-o aceitando o UAC normal. O executável portátil pode ser executado diretamente quando não for desejada uma instalação.
 
-The installer normally places application files under `C:\Program Files\Diver Down`. It can create Start Menu and desktop shortcuts. The installed runtime files, profiles and logs are managed by the application and its uninstaller.
+O instalador normalmente coloca os arquivos do aplicativo em `C:\Program Files\Diver Down`. Ele pode criar atalhos no Menu Iniciar e na Área de Trabalho. Os arquivos de runtime, perfis e logs instalados são gerenciados pelo aplicativo e pelo desinstalador.
 
-To build the installer locally:
+Para gerar o instalador localmente:
 
 ```powershell
 cargo build --release --locked
@@ -104,20 +104,20 @@ iscc packaging\windows\diver-down.iss
 
 ### Linux
 
-Run the AppImage directly:
+Execute o AppImage diretamente:
 
 ```sh
 chmod +x Diver-Down-Linux.AppImage
 ./Diver-Down-Linux.AppImage
 ```
 
-Install the release archive from a repository checkout:
+Instale o arquivo da release a partir de um checkout do repositório:
 
 ```sh
 ./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
 ```
 
-The release also contains a standalone script. It does not require the `packaging/linux/` directory because it downloads its own desktop file and icon:
+A release também contém um script avulso. Ele não precisa do diretório `packaging/linux/`, pois baixa sozinho o arquivo desktop e o ícone:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.23/packaging/linux/install.sh -o install.sh
@@ -125,18 +125,18 @@ chmod +x install.sh
 ./install.sh --version 0.1.23
 ```
 
-For a system-wide installation or removal:
+Para instalar globalmente ou remover a instalação:
 
 ```sh
 sudo ./packaging/linux/install.sh --system diver-down-linux-amd64.tar.gz
 ./packaging/linux/install.sh --uninstall
 ```
 
-The Linux GUI runs as the session user. A graphical Polkit agent is required for on-demand tunnel elevation, such as `polkit-gnome` or `lxqt-policykit`. The tray also requires the `libayatana-appindicator` runtime library. On Debian or Ubuntu, install the distribution packages for the agent and that library before running the application.
+A GUI Linux roda como o usuário da sessão. É necessário um agente Polkit gráfico para elevar o túnel sob demanda, como `polkit-gnome` ou `lxqt-policykit`. A bandeja também precisa da biblioteca de runtime `libayatana-appindicator`. No Debian ou Ubuntu, instale os pacotes da distribuição correspondentes ao agente e a essa biblioteca antes de executar o aplicativo.
 
-### Arch Linux and AUR
+### Arch Linux e AUR
 
-Build the package from the repository with:
+Compile o pacote a partir do repositório:
 
 ```sh
 git clone https://github.com/SoulBreathe/Diver-Down.git
@@ -144,18 +144,18 @@ cd Diver-Down/packaging/aur
 makepkg -si
 ```
 
-The package declares `gtk3`, `libayatana-appindicator`, `libxkbcommon`, `wayland` and `polkit` as runtime dependencies. A graphical Polkit agent is listed as an optional dependency.
+O pacote declara `gtk3`, `libayatana-appindicator`, `libxkbcommon`, `wayland` e `polkit` como dependências de runtime. Um agente Polkit gráfico é listado como dependência opcional.
 
-### NixOS and Nix Flakes
+### NixOS e Nix Flakes
 
-Run or install the package from the repository flake:
+Execute ou instale o pacote usando o Flake do repositório:
 
 ```sh
 nix run github:SoulBreathe/Diver-Down
 nix profile install github:SoulBreathe/Diver-Down
 ```
 
-A declarative NixOS or Home Manager configuration can include the package as follows:
+Uma configuração declarativa do NixOS ou Home Manager pode incluir o pacote assim:
 
 ```nix
 {
@@ -167,43 +167,43 @@ A declarative NixOS or Home Manager configuration can include the package as fol
 }
 ```
 
-> On the first Linux launch, select a WireGuard `.conf` file. User-owned runtime data is created under `~/.local/share/diver-down`; privileged tunnel operations are requested only when needed.
+> Na primeira execução no Linux, selecione um arquivo `.conf` do WireGuard. Os dados de runtime pertencentes ao usuário são criados em `~/.local/share/diver-down`; as operações privilegiadas do túnel são solicitadas somente quando necessárias.
 
-## How it works
+## Como funciona
 
-The application reads a WireGuard `.conf` file and generates a sing-box configuration. The routing model is:
+O aplicativo lê um arquivo `.conf` do WireGuard e gera uma configuração do sing-box. O modelo de roteamento é:
 
 ```text
-Discord / Equibop / Vesktop ──▶ TUN "diver-down" ──▶ sing-box ──▶ outbound "vpn" ──▶ WireGuard server
-Everything else ──▶ physical interface ──▶ outbound "direct" ──▶ Internet
+Discord / Equibop / Vesktop ──▶ TUN "diver-down" ──▶ sing-box ──▶ outbound "vpn" ──▶ servidor WireGuard
+Todo o resto ──▶ interface física ──▶ outbound "direct" ──▶ Internet
 ```
 
-The local Clash-compatible API listens only on `127.0.0.1:19090`. Its `secret` is generated randomly and telemetry authenticates with the `Bearer` token. The API is used to request delay measurements through the sing-box `vpn` outbound. Downloaded sing-box and Wintun archives are verified with SHA-256 before installation.
+A API local compatível com Clash escuta somente em `127.0.0.1:19090`. O `secret` é gerado aleatoriamente e a telemetria autentica usando o token `Bearer`. A API é usada para solicitar medições de latência pelo outbound `vpn` do sing-box. Os arquivos baixados do sing-box e do Wintun são verificados com SHA-256 antes da instalação.
 
-## Security and privileges
+## Segurança e privilégios
 
-| Platform | GUI                                                                                            | Privileged operations                                                                                                       |
-| -------- | ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Windows  | Runs with the normal desktop user context.                                                     | Windows UAC is requested for TUN creation, route changes and service or task management.                                    |
-| Linux    | Runs without root, preserving the user's Wayland, session D-Bus, tray and `$HOME` environment. | The GUI invokes the validated `--linux-helper` subcommand through `pkexec` only for TUN, route, tunnel and systemd actions. |
+| Plataforma | GUI                                                                                                    | Operações privilegiadas                                                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Windows    | Executa no contexto normal do usuário desktop.                                                         | O UAC do Windows é solicitado para criar a TUN, alterar rotas e gerenciar serviço ou tarefa.                              |
+| Linux      | Executa sem root, preservando o Wayland, o D-Bus da sessão, a bandeja e o ambiente `$HOME` do usuário. | A GUI chama o subcomando validado `--linux-helper` através de `pkexec` somente para ações de TUN, rotas, túnel e systemd. |
 
-The Linux helper accepts explicit actions such as `start`, `stop`, `restart`, `autostart-enable` and `autostart-disable`, validates the application directory and uses only the local sing-box and `config.json`. Discord-family clients are launched as the session user.
+O helper Linux aceita ações explícitas como `start`, `stop`, `restart`, `autostart-enable` e `autostart-disable`, valida o diretório da aplicação e usa somente o sing-box local e o `config.json` local. Os clientes da família Discord são abertos como o usuário da sessão.
 
-## Troubleshooting
+## Solução de problemas
 
-| Problem                                             | What to check                                                                                                                                                                   |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The Polkit dialog does not appear on Linux          | Start a graphical agent such as `polkit-gnome` or `lxqt-policykit` in the desktop session. Do not start the GUI with `sudo`.                                                    |
-| The tray icon is missing                            | Confirm that `libayatana-appindicator` is installed and that the desktop environment provides an SNI/AppIndicator host.                                                         |
-| The tunnel cannot start                             | Check the WireGuard `.conf`, the sing-box log in `~/.local/share/diver-down`, and whether port `127.0.0.1:19090` is already in use.                                             |
-| Discord traffic is not routed                       | Use **Open Discord** or **Open Equibop** after connecting and confirm that the process name is recognized. Check the diagnostics section.                                       |
-| Steam or another application appears to use the TUN | Check the selected process rules and the sing-box log. Non-selected traffic is sent through `direct`; Linux `stack=system` can expose packets on the TUN during classification. |
-| The AppImage cannot elevate                         | Ensure the AppImage is executable and that Polkit is available. The application stages the helper outside the AppImage mount before calling `pkexec`.                           |
-| The Windows installer is blocked                    | The executable is not code-signed; review the SmartScreen warning and use the official release artifact.                                                                        |
+| Problema                                    | O que verificar                                                                                                                                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| O diálogo Polkit não aparece no Linux       | Inicie um agente gráfico como `polkit-gnome` ou `lxqt-policykit` na sessão desktop. Não inicie a GUI com `sudo`.                                                                          |
+| O ícone da bandeja não aparece              | Confirme que `libayatana-appindicator` está instalado e que o ambiente desktop fornece um host SNI/AppIndicator.                                                                          |
+| O túnel não inicia                          | Verifique o `.conf` do WireGuard, o log do sing-box em `~/.local/share/diver-down` e se a porta `127.0.0.1:19090` já está em uso.                                                         |
+| O tráfego do Discord não é roteado          | Use **Abrir Discord** ou **Abrir Equibop** depois de conectar e confirme que o nome do processo é reconhecido. Consulte a seção de diagnósticos.                                          |
+| Steam ou outro aplicativo parece usar a TUN | Verifique as regras de processo selecionadas e o log do sing-box. O tráfego não selecionado sai por `direct`; no Linux, `stack=system` pode expor pacotes na TUN durante a classificação. |
+| O AppImage não consegue elevar              | Confirme que o AppImage é executável e que o Polkit está disponível. O aplicativo prepara o helper fora do mount do AppImage antes de chamar `pkexec`.                                    |
+| O instalador Windows é bloqueado            | O executável não possui assinatura de código; revise o aviso do SmartScreen e use o artefato oficial da release.                                                                          |
 
-## Building from source
+## Compilação a partir do código
 
-A current stable Rust toolchain and the native GTK, X11 and Wayland development libraries required by `eframe`, `tray-icon` and the file picker are required. On Debian or Ubuntu:
+É necessária uma toolchain Rust estável atualizada e as bibliotecas nativas GTK, X11 e Wayland exigidas pelo `eframe`, `tray-icon` e pelo seletor de arquivos. No Debian ou Ubuntu:
 
 ```sh
 sudo apt install libgtk-3-dev libayatana-appindicator3-dev libxcb1-dev libxkbcommon-dev
@@ -212,59 +212,59 @@ cargo test --locked
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
-Windows builds require the Windows Rust target. Inno Setup is required only when producing the installer. The repository flake provides an additional Nix development environment.
+A compilação no Windows exige o target Rust do Windows. O Inno Setup só é necessário para gerar o instalador. O Flake do repositório fornece um ambiente de desenvolvimento Nix adicional.
 
-## Project structure
+## Estrutura do projeto
 
 ```text
 assets/
-  Banner.jpg              README banner
-  icon.ico                Windows multi-resolution icon
-flake.nix                 Nix Flake package and development shell
+  Banner.jpg              Banner dos READMEs
+  icon.ico                Ícone Windows em múltiplas resoluções
+flake.nix                 Pacote e shell de desenvolvimento Nix Flake
 src/
-  main.rs                 Entry point, helper mode and GUI launch
-  config.rs               WireGuard parsing and sing-box config generation
-  profiles.rs             Saved VPN profile management
-  tunnel.rs               Tunnel lifecycle and health monitor
-  singbox.rs              Download, verification and process supervision
+  main.rs                 Ponto de entrada, modo helper e inicialização da GUI
+  config.rs               Leitura WireGuard e geração da configuração sing-box
+  profiles.rs             Gerenciamento de perfis VPN salvos
+  tunnel.rs               Ciclo de vida e monitor de saúde do túnel
+  singbox.rs              Download, verificação e supervisão do processo
   gui/
-    mod.rs                Main eframe application and diagnostics
-    state.rs              Application state and icon texture
-    telemetry.rs          TUN, process, endpoint and latency telemetry
-    theme.rs              Colors and egui visual configuration
-    tray.rs               Tray icon, event thread and menu actions
-    workers.rs            Background installation and profile workers
-    diagnostics.rs        Log collection and export
+    mod.rs                Aplicação eframe principal e diagnósticos
+    state.rs              Estado da aplicação e textura do ícone
+    telemetry.rs          Telemetria TUN, processos, endpoint e latência
+    theme.rs              Cores e configuração visual do egui
+    tray.rs               Ícone, thread de eventos e ações da bandeja
+    workers.rs            Workers de instalação e perfis
+    diagnostics.rs        Coleta e exportação de logs
     widgets/
-      mod.rs              Widget module exports
-      config.rs            Profile and autostart controls
-      exit_modal.rs       Exit confirmation modal
-      header.rs            Header and client controls
-      status.rs            Tunnel, metrics and telemetry cards
-      toggle.rs            Custom toggle widget
+      mod.rs              Exportação dos módulos de widgets
+      config.rs            Controles de perfil e inicialização automática
+      exit_modal.rs        Modal de confirmação de saída
+      header.rs            Cabeçalho e controles de clientes
+      status.rs            Cartões do túnel, métricas e telemetria
+      toggle.rs            Widget de alternância personalizado
   platform/
-    mod.rs                Cross-platform abstraction
-    linux.rs              pkexec helper, systemd, clients and routes
-    windows.rs            UAC, ACLs, clients, tasks and network APIs
+    mod.rs                Abstração multiplataforma
+    linux.rs              Helper pkexec, systemd, clientes e rotas
+    windows.rs            UAC, ACLs, clientes, tarefas e APIs de rede
 packaging/
-  linux/                  Desktop entry, icon and installation script
-  aur/PKGBUILD            Arch Linux package definition
-  appimage/build.sh       AppImage build script
-  windows/diver-down.iss Inno Setup installer script
+  linux/                  Arquivo desktop, ícone e script de instalação
+  aur/PKGBUILD            Definição do pacote Arch Linux
+  appimage/build.sh       Script de geração do AppImage
+  windows/diver-down.iss  Script do instalador Inno Setup
 ```
 
-## Known limitations
+## Limitações conhecidas
 
-- Routing is based on process names; every matching instance of a client is selected.
-- On Linux, `stack=system` can make non-selected traffic appear on the TUN during classification before it is sent through the `direct` outbound.
-- A collision on `127.0.0.1:19090` can prevent sing-box from starting.
-- The Windows executable is not code-signed, so SmartScreen may show a warning.
-- Flatpak packaging is not currently supported. Some Snap environments truncate Linux process names to the kernel `comm` limit of 15 characters.
+- O roteamento é baseado nos nomes dos processos; todas as instâncias correspondentes de um cliente são selecionadas.
+- No Linux, `stack=system` pode fazer tráfego não selecionado aparecer na TUN durante a classificação antes de sair pelo outbound `direct`.
+- Uma colisão na porta `127.0.0.1:19090` pode impedir o sing-box de iniciar.
+- O executável Windows ainda não possui assinatura de código, portanto o SmartScreen pode exibir um alerta.
+- O empacotamento Flatpak ainda não é suportado. Alguns ambientes Snap truncam nomes de processos Linux no limite de 15 caracteres do campo `comm` do kernel.
 
-## Contributing
+## Contribuindo
 
-Issues and pull requests are welcome. Changes affecting process routing, platform APIs or privilege boundaries should be tested on real Windows and Linux desktop sessions. Keep documentation changes synchronized between `README.md` and `README.pt-BR.md`.
+Issues e pull requests são bem-vindos. Alterações que afetem roteamento por processo, APIs de plataforma ou limites de privilégio devem ser testadas em sessões reais de desktop Windows e Linux. Mantenha a documentação sincronizada entre `README.md` e `README.en.md`.
 
-## License
+## Licença
 
 MIT.
