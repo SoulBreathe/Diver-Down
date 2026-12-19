@@ -98,66 +98,6 @@ impl DiverDownApp {
             );
         }
     }
-
-    fn render_exit_confirmation(&mut self, ctx: &egui::Context) {
-        if !self.exit_confirmation_open {
-            return;
-        }
-
-        let busy = self.state.installing;
-        let mut disconnect_and_exit = false;
-        let mut keep_tunnel = false;
-        let mut cancel = false;
-        egui::Window::new("Confirmar saída")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.set_min_width(360.0);
-                ui.heading("O túnel ainda está ativo");
-                ui.add_space(8.0);
-                ui.label(
-                    "O túnel do Discord continua conectado. Escolha se deseja desconectá-lo antes de sair.",
-                );
-                if busy {
-                    ui.add_space(8.0);
-                    ui.label("Desconectando o túnel... aguarde.");
-                } else if self.state.status_color == STATUS_ERROR {
-                    ui.add_space(8.0);
-                    ui.colored_label(STATUS_ERROR, &self.state.status_text);
-                }
-                ui.add_space(16.0);
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            !busy,
-                            egui::Button::new("Desconectar e sair").fill(STATUS_CONNECTED),
-                        )
-                        .clicked()
-                    {
-                        disconnect_and_exit = true;
-                    }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new("Sair mantendo túnel ativo"))
-                        .clicked()
-                    {
-                        keep_tunnel = true;
-                    }
-                    if ui.add_enabled(!busy, egui::Button::new("Cancelar")).clicked() {
-                        cancel = true;
-                    }
-                });
-            });
-
-        if disconnect_and_exit {
-            self.state.request_stop_and_exit();
-        } else if keep_tunnel {
-            self.exit_confirmation_open = false;
-            self.state.close_without_stopping(ctx);
-        } else if cancel {
-            self.exit_confirmation_open = false;
-        }
-    }
 }
 
 impl eframe::App for DiverDownApp {
@@ -169,7 +109,26 @@ impl eframe::App for DiverDownApp {
             self.exit_confirmation_open = false;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
-        self.render_exit_confirmation(&ctx);
+        if self.exit_confirmation_open {
+            let error_text = (self.state.status_color == STATUS_ERROR)
+                .then_some(self.state.status_text.as_str());
+            if let Some(action) =
+                widgets::exit_modal::render(&ctx, self.state.installing, error_text)
+            {
+                match action {
+                    widgets::exit_modal::ExitModalAction::DisconnectAndExit => {
+                        self.state.request_stop_and_exit();
+                    }
+                    widgets::exit_modal::ExitModalAction::KeepTunnelAndExit => {
+                        self.exit_confirmation_open = false;
+                        self.state.close_without_stopping(&ctx);
+                    }
+                    widgets::exit_modal::ExitModalAction::Cancel => {
+                        self.exit_confirmation_open = false;
+                    }
+                }
+            }
+        }
 
         let telemetry = self.state.telemetry_snapshot();
 
