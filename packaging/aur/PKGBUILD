@@ -14,7 +14,7 @@ pkgdesc="Routes only Discord's traffic through a WireGuard VPN, leaving the rest
 arch=('x86_64' 'aarch64')
 url="https://github.com/SoulBreathe/Diver-Down"
 license=('MIT')
-depends=('gtk3' 'libxkbcommon' 'polkit')
+depends=('gtk3' 'libxkbcommon' 'polkit' 'libayatana-appindicator' 'wayland')
 makedepends=('cargo')
 optdepends=(
     'polkit-gnome: desktop authentication dialog (GNOME/most WMs)'
@@ -24,16 +24,18 @@ source=("$pkgname-$pkgver.tar.gz::https://github.com/SoulBreathe/Diver-Down/arch
 sha256sums=('SKIP') # generate with updpkgsums before publishing
 
 build() {
-    cd "$pkgname-$pkgver"
+    cd "Diver-Down-$pkgver"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
     cargo build --release --locked
 }
 
 package() {
-    cd "$pkgname-$pkgver"
+    cd "Diver-Down-$pkgver"
     install -Dm755 "target/release/diver-down" "$pkgdir/usr/bin/diver-down"
     install -Dm644 "packaging/linux/diver-down.desktop" \
         "$pkgdir/usr/share/applications/diver-down.desktop"
+    install -Dm644 "packaging/linux/diver-down.png" \
+        "$pkgdir/usr/share/icons/hicolor/256x256/apps/diver-down.png"
     install -Dm644 "README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
 }

@@ -54,7 +54,8 @@ pub fn relaunch_elevated() -> Result<()> {
         "linux.elevation.pkexec",
         "calling pkexec env with graphical session variables",
     );
-    let exe = std::env::current_exe().context("could not find my own executable path")?;
+    let current_exe = std::env::current_exe().context("could not find my own executable path")?;
+    let exe = elevated_executable(&current_exe)?;
     let display_env = preserved_display_env();
     let remaining_args: Vec<String> = std::env::args().skip(1).collect();
 
@@ -67,6 +68,55 @@ pub fn relaunch_elevated() -> Result<()> {
     }
 
     fallback_to_terminal_sudo(&exe, &display_env)
+}
+
+/// Copia o AppImage para fora do mount FUSE antes de entregá-lo ao root.
+fn elevated_executable(exe: &Path) -> Result<PathBuf> {
+    let destination = std::env::temp_dir().join("diver-down-elevated");
+    let running_from_appimage =
+        std::env::var_os("APPIMAGE").is_some() || exe.starts_with("/tmp/.mount_");
+    if !running_from_appimage || exe == destination {
+        return Ok(exe.to_path_buf());
+    }
+    let staging = std::env::temp_dir().join(format!(
+        ".diver-down-elevated-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default()
+    ));
+
+    let result = (|| {
+        let mut source = std::fs::File::open(exe)
+            .with_context(|| format!("opening AppImage executable {}", exe.display()))?;
+        let mut temporary = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&staging)
+            .with_context(|| format!("creating {}", staging.display()))?;
+        std::io::copy(&mut source, &mut temporary)
+            .with_context(|| format!("copying AppImage executable to {}", staging.display()))?;
+
+        use std::os::unix::fs::PermissionsExt;
+        temporary
+            .set_permissions(std::fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("setting permissions on {}", staging.display()))?;
+        drop(temporary);
+
+        std::fs::rename(&staging, &destination).with_context(|| {
+            format!(
+                "publishing elevated executable at {}",
+                destination.display()
+            )
+        })?;
+        Ok::<(), anyhow::Error>(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staging);
+    }
+    result.map(|()| destination)
 }
 
 /// Inicia o `pkexec` e verifica se a autenticação foi concluída.
