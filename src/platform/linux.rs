@@ -750,34 +750,46 @@ fn spawn_desktop_command(
         ),
     );
 
-    if !which("runuser") {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "runuser is required to launch a graphical client as the session user",
-        ));
-    }
+    let mut command;
+    if !is_elevated() {
+        // A GUI não-elevada já pertence ao usuário da sessão. Preservar o
+        // ambiente é essencial para Wayland, D-Bus e instalações do usuário.
+        command = Command::new(executable);
+        command
+            .args(args)
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(error_log))
+            .stdin(Stdio::null());
+    } else {
+        if !which("runuser") {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "runuser is required to launch a graphical client as the session user",
+            ));
+        }
 
-    // O runuser faz a transição de uid/gid/initgroups. O env -i impede que o
-    // HOME e as credenciais de root do pkexec vazem para o Electron.
-    let mut command = Command::new("runuser");
-    command
-        .args(["--user", &user.username, "--", "env", "-i"])
-        .env("PATH", user_path(user))
-        .arg(format!("HOME={}", user.home.display()))
-        .arg(format!("USER={}", user.username))
-        .arg(format!("LOGNAME={}", user.username))
-        .arg(format!("SHELL={}", user.shell))
-        .arg(format!("XDG_RUNTIME_DIR={runtime_dir}"))
-        .arg(format!("DBUS_SESSION_BUS_ADDRESS={dbus}"))
-        .arg(format!("XDG_SESSION_TYPE={session_type}"))
-        .arg(format!("XDG_CURRENT_DESKTOP={desktop}"))
-        .stdout(Stdio::from(log))
-        .stderr(Stdio::from(error_log))
-        .stdin(Stdio::null());
-    for (key, value) in display_env {
-        command.arg(format!("{key}={value}"));
+        // O runuser faz a transição de uid/gid/initgroups. O env -i impede que o
+        // HOME e as credenciais de root do pkexec vazem para o Electron.
+        command = Command::new("runuser");
+        command
+            .args(["--user", &user.username, "--", "env", "-i"])
+            .env("PATH", user_path(user))
+            .arg(format!("HOME={}", user.home.display()))
+            .arg(format!("USER={}", user.username))
+            .arg(format!("LOGNAME={}", user.username))
+            .arg(format!("SHELL={}", user.shell))
+            .arg(format!("XDG_RUNTIME_DIR={runtime_dir}"))
+            .arg(format!("DBUS_SESSION_BUS_ADDRESS={dbus}"))
+            .arg(format!("XDG_SESSION_TYPE={session_type}"))
+            .arg(format!("XDG_CURRENT_DESKTOP={desktop}"))
+            .stdout(Stdio::from(log))
+            .stderr(Stdio::from(error_log))
+            .stdin(Stdio::null());
+        for (key, value) in display_env {
+            command.arg(format!("{key}={value}"));
+        }
+        command.arg("setsid").arg("--").arg(executable).args(args);
     }
-    command.arg("setsid").arg("--").arg(executable).args(args);
 
     let mut child = command.spawn()?;
     std::thread::sleep(Duration::from_secs(2));
