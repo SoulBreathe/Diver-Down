@@ -1,6 +1,6 @@
 [package]
 name = "diver-down"
-version = "0.1.21"
+version = "0.1.22"
 edition = "2024"
 description = "Routes only Discord's traffic through a WireGuard VPN, leaving the rest of your connection alone."
 license = "MIT"

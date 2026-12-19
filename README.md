@@ -85,9 +85,9 @@ chmod +x Diver-Down-Linux.AppImage
 
 ./packaging/linux/install.sh diver-down-linux-amd64.tar.gz
 
-curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.21/packaging/linux/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.22/packaging/linux/install.sh -o install.sh
 chmod +x install.sh
-./install.sh --version 0.1.21
+./install.sh --version 0.1.22
 ```
 
 For a system-wide installation:
