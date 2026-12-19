@@ -36,7 +36,7 @@
         packages = rec {
           diver-down = pkgs.rustPlatform.buildRustPackage {
             pname = "diver-down";
-            version = "0.1.22";
+            version = "0.1.23";
 
             src = self;
 

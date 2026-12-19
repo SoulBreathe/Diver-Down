@@ -120,9 +120,9 @@ Instale o arquivo da release a partir de um checkout do repositório:
 A release também contém um script avulso. Ele não precisa do diretório `packaging/linux/`, pois baixa sozinho o arquivo desktop e o ícone:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.22/packaging/linux/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.23/packaging/linux/install.sh -o install.sh
 chmod +x install.sh
-./install.sh --version 0.1.22
+./install.sh --version 0.1.23
 ```
 
 Para instalar globalmente ou remover a instalação:

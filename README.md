@@ -120,9 +120,9 @@ Install the release archive from a repository checkout:
 The release also contains a standalone script. It does not require the `packaging/linux/` directory because it downloads its own desktop file and icon:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.22/packaging/linux/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/SoulBreathe/Diver-Down/v0.1.23/packaging/linux/install.sh -o install.sh
 chmod +x install.sh
-./install.sh --version 0.1.22
+./install.sh --version 0.1.23
 ```
 
 For a system-wide installation or removal:
