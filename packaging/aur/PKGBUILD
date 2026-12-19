@@ -14,6 +14,7 @@ pkgdesc="Routes only Discord's traffic through a WireGuard VPN, leaving the rest
 arch=('x86_64' 'aarch64')
 url="https://github.com/SoulBreathe/Diver-Down"
 license=('MIT')
+options=('!lto')
 depends=('gtk3' 'libxkbcommon' 'polkit' 'libayatana-appindicator' 'wayland')
 makedepends=('cargo')
 optdepends=(
